@@ -1,0 +1,65 @@
+# Manual provisioning
+
+Status: **the procedure has not been carried out yet.** W9xRunner never
+performs any of these steps itself. All of them are the operator's responsibility.
+Placeholder values: server `fileserver` (or `192.0.2.10`), share `W9XRUNNER`, Windows
+drive `W:`, Linux path `/mnt/smb/w9xrunner` (a CIFS mount) or
+`/run/user/1000/gvfs/smb-share:server=fileserver,share=w9xrunner` (a GVFS mount).
+
+## 1. SMB server
+
+1. Create an **empty directory** for the share. Use it for nothing else.
+2. Export it as a separate share, for example `W9XRUNNER`. Windows 95/98 need SMB1 and
+   usually guest access. Recommended settings:
+   - `wide links = no` and `follow symlinks = no`;
+   - access limited to the workstation and the test machine;
+   - file ownership and modes that let **both** clients read, rename and delete each
+     other's files (for example, both mapped to the same account). The CLI must be able
+     to delete files the runner created, and the runner must be able to rename
+     directories the CLI created.
+3. Recommended **before** automated testing: on every other share of the same server,
+   deny access from the test machine on the server side (SECURITY §2). Removing a drive
+   mapping on Windows is not enough.
+
+## 2. Root marker and directories
+
+Mount the share on Linux, or work on the server directly. Then, **inside the dedicated
+share only** (set `ROOT` to the share's directory as Linux sees it):
+
+```sh
+ROOT=/mnt/smb/w9xrunner                      # example; for GVFS, the smb-share: directory
+python3 -c 'import uuid; print(uuid.uuid4())'    # note this value: it is the root_id
+printf '; W9xRunner root marker. Created by hand. Do not delete.\r\n[w9xrunner-root]\r\nformat=1\r\nroot_id=%s\r\n' \
+    '<root_id from above>' > "$ROOT/.w9xrunner-root"
+mkdir "$ROOT/jobs" "$ROOT/running" "$ROOT/results"
+```
+
+Check that the directory holds exactly `.w9xrunner-root`, `jobs`, `running` and
+`results`. Before running these commands, confirm that `$ROOT` is the dedicated share
+and not another one: use `findmnt "$ROOT"` for a CIFS mount, or check the `server=` and
+`share=` parts of the GVFS directory name.
+
+## 3. Windows test machine
+
+1. Map the share to a drive (`net use W: \\fileserver\W9XRUNNER`, or with the server's
+   IP), or plan to use the UNC path.
+2. Check that the marker is visible under its long name. At a command prompt,
+   `dir /a W:\` should list `.w9xrunner-root` in the long-name column, and
+   `type W:\.w9xrunner-root` should print its content. **Windows 95/98 support for this
+   name is to be verified during hardware verification** (PROTOCOL §3).
+3. Create `C:\W9XRUNNER`, then copy `W9XRUN.EXE` and a `config.ini` into it.
+   `config.ini` holds the `[runner]` section of `config.example.ini`, with `share_root`,
+   `root_id` and `forbid` filled in.
+4. Start the runner by hand from a command prompt: `C:\W9XRUNNER\W9XRUN.EXE`. There is
+   no installer and no automatic startup. Instructions for the StartUp folder may be
+   added after hardware verification.
+
+## 4. Linux workstation
+
+1. Mount the share yourself, either with `gio mount smb://fileserver/W9XRUNNER` (GVFS;
+   the share then appears under `/run/user/<uid>/gvfs/`) or with `mount -t cifs`.
+   W9xRunner never mounts it.
+2. Copy `config.example.ini` to `config.local.ini`, which git ignores, and fill in the
+   `[cli]` section: `root`, `root_id`, `mount_check` (`gvfs` or `cifs`), and
+   `mount_source` with the host name and/or IP form actually used to mount the share.
+3. Run `w9xrun status`. It should report the marker as valid and the runner as alive.

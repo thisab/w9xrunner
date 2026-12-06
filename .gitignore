@@ -1,0 +1,34 @@
+# Build output
+/build/
+*.o
+*.obj
+*.exe
+*.EXE
+*.map
+*.err
+*.lk1
+*.sym
+*.su
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+
+# Local configuration and environment (never tracked)
+config.local.ini
+*.local.ini
+
+# Temporary job data and test results
+/scratch/
+/tmp/
+/w9xrun-results/
+/test-results/
+
+# Credentials and secrets
+.env
+.env.*
+*.pem
+*.key
+.smbcredentials
+*credentials*

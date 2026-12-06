@@ -1,0 +1,341 @@
+# Decision log
+
+Format: each entry has a date, a status, the decision, the alternatives considered and
+the rationale. Status is **approved** when the reviewer has accepted the decision, and
+**proposed** when it awaits review. The design as a whole was approved and frozen on
+2026-12-06 (D-024).
+
+---
+
+## D-001 · 2026-12-06 · Independent repository · approved
+
+**Decision.** W9xRunner has its own Git repository, which is neither inside nor
+dependent on any other project. Its Git settings (branch `main`, origin, author) are
+local to the repository.
+
+**Alternatives.** A subdirectory or submodule of the first client project. A monorepo.
+
+**Rationale.** The runner is reusable for any legacy Windows software. A nested
+repository would mix histories.
+
+## D-002 · 2026-12-06 · Files as the only transport · approved
+
+**Decision.** The CLI and the runner communicate only through files on a dedicated SMB
+share.
+
+**Alternatives.** A Winsock agent, an HTTP deployment service, a serial link.
+
+**Rationale.** SMB to the test machine already works, and a file protocol needs no
+network code on 9x and no new listening service. The cost is polling latency, plus a
+dependence on SMB rename semantics, which the hardware verification checks.
+
+## D-003 · 2026-12-06 · Strict INI subset with dedicated parsers · approved
+
+**Decision.** Every protocol and configuration file uses the INI subset of PROTOCOL §5,
+parsed by small dedicated parsers. `GetPrivateProfileString`/`WritePrivateProfileString`
+and `configparser` are not used. Protocol files have exactly one section. Configuration
+files may have several, so a single `[cli]`/`[runner]` file serves both components.
+
+**Alternatives.** The Win32 profile API together with `configparser`. JSON.
+
+**Rationale.** On 9x the profile API caches files, trims whitespace and strips quotes,
+silently accepts duplicate keys, and is limited to 64 KiB. `configparser` adds
+interpolation, continuation lines and case folding. Two permissive parsers would
+disagree on edge cases. A strict grammar can be tested identically on both sides from
+shared vectors.
+
+## D-004 · 2026-12-06 · Conservative long file names, flat job directories · approved (revised)
+
+**Decision.** A job file name has 1 to 64 characters from `A–Z a–z 0–9 _ - .`, and must
+also:
+- start with a letter, a digit or `_`;
+- not end with `.`;
+- not contain `..`;
+- not have a reserved device name before its first dot;
+- not collide case-insensitively with another file name.
+
+Case is preserved. Job directories are flat. Collect patterns are matched by the
+runner's own code against long names, and never through Win32 wildcards.
+
+**Alternatives.** 8.3 names only (the first proposal, rejected in review). The full
+Win32 long-name character set. Nested input trees.
+
+**Rationale.** Long names are needed for real build artifacts. The narrow character set
+leaves out `~`, so no valid name can be a short-name alias. It also leaves out spaces and
+quotes, so names need no quoting. Without trailing dots or `..`, the ambiguous forms that
+Win32 silently rewrites cannot occur. Win32 `FindFirstFile` patterns also match short
+names, so collection does its own matching.
+
+## D-005 · 2026-12-06 · Job state carried by directory moves; the runner never deletes on the share · approved
+
+**Decision.** A job moves `jobs/<id>` → `running/<id>` → `results/<id>/job`. The runner
+never deletes on the share. Only the CLI's explicit `cleanup` does.
+
+**Alternatives.** Copying the job and then deleting it. Status flags inside one
+directory.
+
+**Rationale.** A rename on the server is atomic, so each job is in exactly one place at a
+time. Inputs stay next to their results. With no deletion code in the runner, a whole
+class of mistakes is ruled out.
+
+## D-006 · 2026-12-06 · Publication markers by temporary file and rename · approved
+
+**Decision.** `job.ini` and `result.ini` are first written as `.tmp` files, then renamed
+within the same directory. They are the only signals of completion.
+
+**Alternatives.** Empty marker files. Waiting until file sizes stop changing.
+
+**Rationale.** This is the cheapest completion signal SMB offers. Sizes and CRCs are
+still checked after the marker appears.
+
+## D-007 · 2026-12-06 · At-most-once execution without a local journal · approved (revised)
+
+**Decision.** A job is executed only right after the runner itself moved it into
+`running/`, and it is never moved back. Recovery runs at startup and after an ambiguous
+claim. It publishes everything in `running/` and every result without a `result.ini` as
+`interrupted`, and never executes any of them. The runner keeps no local journal. If
+publication fails while the runner is still alive, it keeps the result in memory and
+retries.
+
+**Alternatives.**
+- The local journal of revision 1, which recorded the phase and could resume
+  publication of a finished job after a crash.
+- A journal that stores the PID, to detect an orphaned process after a restart.
+- Retrying interrupted jobs automatically. Rejected: a crashing job could crash the
+  machine again.
+
+**Rationale.** The runner is single-threaded and handles one job at a time. When recovery
+runs, no job is in progress, so everything found in `running/` is unambiguously left
+over. A journal would add no safety, only the ability to rescue the result of a job that
+finished just before a crash. That case is rare and is now reported as `interrupted`.
+Removing the journal removes a file format, a write before every execution, and a
+recovery path. The guarantee is **at most once**, not exactly once, and holds only under
+the assumptions in PROTOCOL §10.1.
+
+## D-008 · 2026-12-06 · Heartbeat rewritten in place with a CRC · approved (revised)
+
+**Decision.** `runner.ini` is rewritten in place every 2000 ms, a fixed interval, as one
+512-byte buffer that ends in a `crc32=` line covering every byte before it. Readers
+reject a read whose CRC is missing or wrong and retry it. The CLI decides liveness from
+changes to `seq`, timed on its own monotonic clock. The heartbeat interval is separate
+from the wait slice (250 ms) and from the poll interval.
+
+**Alternatives.**
+- Comparing a `seq` at the start with a `seq_end` at the end (revision 1). This catches
+  only some torn writes.
+- Writing a temporary file and renaming it. That needs a delete followed by a rename,
+  because `MoveFileEx` is documented as unsupported on 95/98 (to be confirmed), and it
+  leaves a moment with no file at all.
+- Comparing timestamps across machines.
+- A heartbeat interval set per job.
+
+**Rationale.** Nothing guarantees that SMB writes are atomic. A CRC over the content
+detects torn, mixed or partial reads whatever their cause. With an in-place write the
+file never disappears. Clocks are never compared.
+
+## D-009 · 2026-12-06 · Single-threaded runner · approved
+
+**Decision.** One thread runs a loop with independent deadlines for the wait slice, the
+poll and the heartbeat.
+
+**Alternatives.** A separate thread for the heartbeat.
+
+**Rationale.** This is the smallest and most predictable design. A blocked SMB call
+shows up as a stale heartbeat instead of being hidden. The cost (late timeouts, a less
+precise end time) is measured and reported (PROTOCOL §9.2).
+
+## D-010 · 2026-12-06 · Process launch · approved
+
+**Decision.** The runner starts the program with `CreateProcessA`, giving an explicit
+application path and working directory, and no shell. stdin is an empty file, and stdout
+and stderr are redirected to local files through inheritable handles. Only PE
+executables are accepted.
+
+**Alternatives.** `COMMAND.COM /C`. Pipes. 16-bit executables.
+
+**Rationale.** A shell limits the command tail to 127 characters and hides the program's
+exit code. Pipes can deadlock while the runner is blocked on SMB. Redirection of 16-bit
+programs on 9x uses another mechanism, which is out of scope.
+
+## D-011 · 2026-12-06 · Restricted arguments instead of general escaping · approved
+
+**Decision.** No argument may contain `"`. An argument that needs quotes must not end
+with `\`. The runner quotes an argument only if it is empty or contains a space.
+
+**Alternatives.** Implementing the Microsoft runtime's escaping rules in full. Passing a
+raw command line.
+
+**Rationale.** The Microsoft and OpenWatcom runtimes handle quotes and backslashes
+differently. Under these restrictions both should produce the same `argv`, which the hardware verification checks
+verifies with echo programs built for each runtime.
+
+## D-012 · 2026-12-06 · Timing: QPC with fallback, integer arithmetic · approved
+
+**Decision.** The runner uses `QueryPerformanceCounter` when `QueryPerformanceFrequency`
+succeeds, and `GetTickCount` otherwise, and records which one it used. Durations are
+computed with the compiler's 64-bit integers, which use no FPU.
+
+**Alternatives.** `GetTickCount` only. `RDTSC`, which needs a Pentium. Floating point. A
+portable helper for 64-bit arithmetic (revision 1, dropped as unnecessary).
+
+**Rationale.** QPC is expected even on a 486 through the PIT, which is to be verified.
+The conversion is a few lines of code in the Win32 file.
+
+## D-013 · 2026-12-06 · Result states and local exit codes · approved
+
+**Decision.** The result states are:
+- `completed`;
+- `failed_to_start`;
+- `timed_out`;
+- `interrupted`;
+- `infrastructure_error`;
+- `rejected`.
+
+For `run` and `wait`, a remote code of 0–99 becomes the same local exit status. Every
+remote code from 100 to 4294967295 becomes 100. Codes 101–106 are fixed codes for the
+other outcomes (DESIGN §8.1). The complete 32-bit code is always kept in `result.ini`,
+the summary line and the JSON output (unsigned, hex, signed).
+
+**Alternatives.** Passing the low 8 bits through. Folding `rejected` into
+`infrastructure_error`.
+
+**Rationale.** Passing the low 8 bits through would turn 256 into 0, so a failing run
+would look like success. Fixed codes let scripts tell test failures apart from
+infrastructure failures.
+
+## D-014 · 2026-12-06 · CLI: Python standard library, contained operations · approved
+
+**Decision.** The CLI requires Python 3.11+ with the standard library only. All its
+operations on the share are made relative to a directory file descriptor, with
+`O_NOFOLLOW`, after a mount check in `/proc/self/mountinfo`. That check verifies the
+filesystem type (a CIFS mount, or a GVFS FUSE mount, D-023) and, optionally, the source,
+which may be given as a host name or an IP address.
+
+**Alternatives.** Path strings with checks made beforehand. Third-party SMB libraries.
+
+**Rationale.** There is nothing to install, symbolic links swapped in mid-operation cannot
+escape the root, and credentials are never handled.
+
+## D-015 · 2026-12-06 · Provisioning by hand; marker identified by `root_id` · approved
+
+**Decision.** The operator creates the marker (with a `root_id`) and the three
+subdirectories by hand, following `docs/SETUP.md`. Neither component creates them, and
+there is no `init` command.
+
+**Alternatives.** An `init` command. A marker with no content.
+
+**Rationale.** An unmounted mount point, or a drive letter mapped to the wrong share,
+must never be turned into a root by accident. The marker's long name is to be verified on
+9x (PROTOCOL §3).
+
+## D-016 · 2026-12-06 · Cleanup by explicit, verified deletion · approved
+
+**Decision.** `cleanup` deletes only with `--apply`, and only two kinds of item: results
+that were collected and still match their local copy, and abandoned unpublished
+submissions. Its traversal is fixed in depth, files are deleted one by one by name, and
+directories are removed with a non-recursive `rmdir`.
+
+**Alternatives.** Deleting automatically after collection. `shutil.rmtree`.
+
+**Rationale.** Personal data may live on the same server, so deletion must stay narrow
+and require positive identification of each item.
+
+## D-017 · 2026-12-06 · Size and CRC-32 on transferred files · approved
+
+**Decision.** Every input and output file carries its size and CRC-32, which are checked
+after each copy. The same CRC also protects the heartbeat.
+
+**Alternatives.** Checking sizes only. SHA-256.
+
+**Rationale.** This detects accidental corruption at a cost of about 30 lines of C plus
+`zlib.crc32`. It is not a security measure.
+
+## D-018 · 2026-12-06 · Build and portability strategy · approved
+
+**Decision.** GNU make with OpenWatcom v2 (`wcc386 -bt=nt -3r -fpc`, `wlink system nt`).
+The runtime is linked statically, and `KERNEL32.DLL` is the only import. The parsing and
+validation code is portable C89, tested on Linux with GCC and with Clang under sanitizers.
+The C and Python tests share the same vectors. Redistribution of the runtime follows
+`THIRD_PARTY.md`.
+
+**Alternatives.** MinGW. Separate test suites for C and Python.
+
+**Rationale.** The toolchain is already installed and known to produce binaries that run
+on 98. `-3r` targets the 386, which covers what Windows 95 supports. Shared vectors keep
+the two implementations in agreement.
+
+## D-019 · 2026-12-06 · Agent configuration stays local · approved (revised)
+
+**Decision.** `AGENTS.md` holds the complete agent instructions, and `CLAUDE.md` only
+imports it. Neither file is tracked, and neither is `.claude/`. They are listed in
+`.git/info/exclude`, not in `.gitignore`.
+
+**Alternatives.** Tracking both files (the previous revision). Two independent copies.
+
+**Rationale.** Agent configuration is local to the maintainer's checkout, the same rule
+the maintainer applies in other projects. A single file still keeps the two from
+diverging.
+
+## D-020 · 2026-12-06 · Lab details kept out of tracked files · approved
+
+**Decision.** Tracked files contain no laboratory IP addresses, host names, share paths
+or personal paths. They use generic placeholders instead (`fileserver`, `192.0.2.10`
+from the RFC 5737 documentation range, `W:`, `/mnt/smb/w9xrunner`). The real environment,
+including its off-limits locations, is recorded in `config.local.ini`, which git ignores.
+`config.example.ini` is the tracked template.
+
+**Alternatives.** Lab details in `AGENTS.md`. A separate ignored notes file.
+
+**Rationale.** The repository is public. Placing the environment next to its own
+`forbid` entries keeps it in one local file that both the tools and agents read.
+
+## D-021 · 2026-12-06 · Manual runner startup · approved
+
+**Decision.** The runner is started by hand. There is no installer and no automatic
+startup. Instructions for the StartUp folder may be documented after hardware verification.
+
+**Rationale.** It is the minimal option, and nothing changes on the test machine without
+the operator.
+
+## D-022 · 2026-12-06 · Complexity review (revision 2) · approved
+
+**Decision.** Revision 2 drops the following from revision 1:
+- the local journal (D-007);
+- resumed publication after a crash;
+- the named mutex, so a lock file alone prevents a second runner on the same machine;
+- the continuous conflict read-back, replaced by a single check at startup;
+- the configurable heartbeat interval;
+- the portable 64-bit helper (D-012);
+- the `--sanitize` option.
+
+It also merges the runner into seven source files and the CLI into three modules. The
+estimate drops from 4 600–6 600 lines to 2 700–3 600 lines, of which about 1 800–2 350
+are production code.
+
+**Rationale.** Each removed item either added no safety, or covered a rare case that the
+conservative `interrupted` outcome already handles. Path validation, containment,
+markers, CRCs, publication markers and the cleanup rules are all kept unchanged.
+
+## D-023 · 2026-12-06 · GVFS mounts accepted by the CLI · approved
+
+**Decision.** `mount_check` gains a `gvfs` mode. The root must be an
+`smb-share:server=…,share=…` directory directly inside the current user's GVFS FUSE
+mount (`/run/user/<uid>/gvfs`, type `fuse.gvfsd-fuse`). `mount_source` is compared with
+`//<server>/<share>` from that name.
+
+**Alternatives.** Requiring a static CIFS mount. Disabling the check for GVFS.
+
+**Rationale.** The maintainer mounts the share with `gio mount`. With GVFS there is no
+mount point per share, so the CIFS check cannot apply. The GVFS check still guarantees
+that an unmounted share or a wrong share is refused before the marker is read. Whether
+rename, `fsync`, `O_NOFOLLOW`, `lstat` and mtime behave as the protocol needs through
+GVFS is part of the hardware verification.
+
+## D-024 · 2026-12-06 · Design frozen; one implementation milestone · approved
+
+**Decision.** The design is frozen as documented. The roadmap is reduced to two steps:
+one implementation milestone (runner, CLI and their tests), then the hardware
+verification list on the Windows 98 machine. No new features or document expansion
+until a hardware run shows a concrete need. The safety rules stay exactly as designed.
+
+**Rationale.** The remaining open points can only be settled on the hardware.

@@ -13,6 +13,7 @@ make test                                  # host tests (gcc, python3)
 make sanitize                              # the same with ASan/UBSan (clang)
 make runner  WATCOM=/path/to/openwatcom    # build/ow/W9XRUN.EXE
 make inspect WATCOM=/path/to/openwatcom    # imports, sizes, instruction scan
+make hwtests WATCOM=/path/to/openwatcom    # build/hw/T_*.EXE for hardware verification
 ```
 
 `make inspect` exits non-zero if it finds an instruction newer than the i486, an
@@ -175,5 +176,51 @@ Then, on Linux:
 ./w9xrun status            # marker ok, runner alive, no entries
 ```
 
-The ROADMAP M2 test list then applies. Its test programs (echo, exit code, crash, busy
-loop) are not part of M1.
+The hardware tests then follow [VALIDATION.md](VALIDATION.md): its test programs are
+built by `make hwtests` and submitted as jobs by `hwtests/m2.py`.
+
+## 5. Troubleshooting
+
+### Publication keeps failing ("publication failed, retrying")
+
+The runner logs the step that failed and the Win32 error, for example:
+
+```
+<id>: publish step 3 (move job directory) failed: MoveFileA error 5
+[W:\running\<id>] -> [W:\results\<id>\job]; afterwards source attributes 0x00000010,
+destination absent
+```
+
+1. **Oplocks.** On the Samba server, run `smbstatus -L` (as the administrator). If it
+   lists BATCH or EXCLUSIVE oplocks on files under `running/<id>` after the job has
+   finished, oplocks are enabled on the share. Set `oplocks = no` and `level2 oplocks =
+   no` on the dedicated share (SETUP.md, D-027), then reconnect both clients. This was
+   the cause of the first failure on Windows 98 SE (VALIDATION.md §4.1).
+2. **Other open handles.** A file manager or a shell open in a job directory, on either
+   machine, can also keep files open. Close it.
+3. **Permissions.** Both clients must be able to rename directories created by the
+   other (SETUP.md §1).
+
+A result left unpublished when the runner stops is reported as `interrupted` at the
+next start, and the job is never run again. `w9xrun status` shows `running/<id>` and an
+`incomplete` `results/<id>` meanwhile. Do not delete them by hand while you
+investigate. Restarting the runner publishes them.
+
+### `status` reports the runner as stale
+
+The runner may be stopped, hung, or blocked in a slow SMB call; the heartbeat pauses
+while the runner is blocked on the share. Check the runner's console and `runner.log`.
+
+### Error codes
+
+Common `GetLastError` values in the log:
+
+| Code | Meaning |
+|---|---|
+| 2 / 3 | file or path not found |
+| 5 | access denied (also an open file below a directory being moved) |
+| 32 | sharing violation |
+| 53 / 64 | network path not found / network name no longer available |
+| 120 | function not implemented on this Windows version |
+| 183 | already exists |
+

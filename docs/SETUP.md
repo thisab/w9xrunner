@@ -1,7 +1,7 @@
 # Manual provisioning
 
-Status: **the procedure has not been carried out yet.** W9xRunner never
-performs any of these steps itself. All of them are the operator's responsibility.
+Status: carried out by the operator on the validation setup (2026-12-06, VALIDATION.md
+§4). W9xRunner never performs any of these steps itself. All of them are the operator's responsibility.
 Placeholder values: server `fileserver` (or `192.0.2.10`), share `W9XRUNNER`, Windows
 drive `W:`, Linux path `/mnt/smb/w9xrunner` (a CIFS mount) or
 `/run/user/1000/gvfs/smb-share:server=fileserver,share=w9xrunner` (a GVFS mount).
@@ -10,13 +10,33 @@ drive `W:`, Linux path `/mnt/smb/w9xrunner` (a CIFS mount) or
 
 1. Create an **empty directory** for the share. Use it for nothing else.
 2. Export it as a separate share, for example `W9XRUNNER`. Windows 95/98 need SMB1 and
-   usually guest access. Recommended settings:
+   usually guest access. **Required** for Windows 9x clients (D-027):
+   - `oplocks = no` and `level2 oplocks = no`, on this share only. Otherwise Windows 9x
+     keeps closed files open on the server under batch oplocks, and the runner cannot
+     move the job directory at publication.
+
+   Recommended:
    - `wide links = no` and `follow symlinks = no`;
    - access limited to the workstation and the test machine;
    - file ownership and modes that let **both** clients read, rename and delete each
      other's files (for example, both mapped to the same account). The CLI must be able
      to delete files the runner created, and the runner must be able to rename
      directories the CLI created.
+   Example share section (adapt the path and the access rules):
+
+   ```ini
+   [W9XRUNNER]
+      path = /srv/w9xrunner
+      read only = no
+      oplocks = no
+      level2 oplocks = no
+      wide links = no
+      follow symlinks = no
+   ```
+
+   After changing oplock settings, disconnect and reconnect both clients. On Windows
+   9x, that means restarting the machine, or at least closing every program that uses
+   the share.
 3. Recommended **before** automated testing: on every other share of the same server,
    deny access from the test machine on the server side (SECURITY §2). Removing a drive
    mapping on Windows is not enough.

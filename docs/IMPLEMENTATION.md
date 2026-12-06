@@ -69,6 +69,14 @@ empty field. Lines starting with `#` are comments.
   leaves recovery incomplete, and it is retried at the next poll. A failed listing of the
   working directory gives `error_stage=collect`. M2 confirms that the Windows 98
   redirector ends listings with that code.
+- **Failure diagnostics.** `fs.c` records each failing Win32 call in `fs_diag`: the
+  operation, the path or paths, and `GetLastError()` captured immediately after the
+  call, before any cleanup call can overwrite it. For `MoveFileA` it also records the
+  attributes of the source and the destination afterwards. The runner logs this with the
+  name of the step, for example `publish step 3 (move job directory) failed: MoveFileA
+  error 5 [T:\running\<id>] -> [T:\results\<id>\job]; afterwards source attributes
+  0x00000010, destination absent`. `runner/tests/test_fsdiag.c` checks the capture
+  order against a scripted Win32 stand-in (`runner/tests/shim/`).
 - **Stop during publication retries.** Ctrl+C ends the retry loop. The result stays
   unpublished, and recovery at the next start reports the job as `interrupted`.
 - **The runner never allocates from the heap.** All buffers are static or on the stack.

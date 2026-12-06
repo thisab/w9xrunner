@@ -124,7 +124,8 @@ from the wait slice (250 ms) and from the poll interval.
 - Comparing a `seq` at the start with a `seq_end` at the end (revision 1). This catches
   only some torn writes.
 - Writing a temporary file and renaming it. That needs a delete followed by a rename,
-  because `MoveFileEx` is documented as unsupported on 95/98 (to be confirmed), and it
+  because `MoveFileEx` is documented as unsupported on 95/98 (confirmed on 98 SE: it
+  returns `ERROR_CALL_NOT_IMPLEMENTED`, VALIDATION.md §4.2), and it
   leaves a moment with no file at all.
 - Comparing timestamps across machines.
 - A heartbeat interval set per job.
@@ -372,3 +373,33 @@ protocol 1.0 implementation.
 **Rationale.** The earlier wording ("the length of the quoted local path to the
 executable") could be read as including the name. The implementation and the shared
 vectors use the definition above.
+
+## D-027 · 2026-12-06 · Oplocks disabled on the dedicated share · approved
+
+**Decision.** The dedicated W9xRunner share is configured on the Samba server with
+`oplocks = no` and `level2 oplocks = no`. This is **required** for the validated Windows
+98 SE SMB1 configuration. It applies to the dedicated share only. The filesystem
+protocol and the publication mechanism stay unchanged.
+
+**Evidence** (VALIDATION.md §4.1):
+- The first hardware job failed at publication, and the job directory was never moved.
+- `smbstatus` showed two persistent SMB1 BATCH oplocks on the job's files, after the
+  runner had closed its handles.
+- With oplocks disabled and the client reconnected, the restarted runner recovered the
+  job as `interrupted`, and a new job completed and was published.
+
+**Alternatives.**
+- Retrying the move until the client gives up its cached handles: the timing depends
+  on the client, and there is no bound.
+- Changing the publication to copying instead of a directory move: a protocol change,
+  not justified by one server setting.
+- Client-side redirector settings on Windows 98: one more step on every test machine,
+  and not verified.
+- `veto oplock files` for selected names only: every file in a job directory is
+  affected.
+
+**Rationale.** A Windows 9x client holding a batch oplock keeps a closed file open on
+the server. Samba then refuses to rename the directory that contains it. Without
+oplocks, the client closes its server handles when the runner does. The cost is the
+loss of client-side caching on a share that carries only small job files.
+

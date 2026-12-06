@@ -9,6 +9,22 @@
 #define PATHMAX MAX_PATH
 
 /* ---- fs.c ---- */
+#define FS_NO_ATTR 0xFFFFFFFFUL    /* GetFileAttributesA failure: no such entry */
+
+/* The last failed filesystem operation (fs.c). op is NULL if none was
+ * recorded since fs_diag_clear(). err is GetLastError() captured right after
+ * the failing call (0 for short reads and writes). For MoveFileA, a_attr and
+ * b_attr hold the attributes of source and destination after the failure. */
+typedef struct {
+    const char *op;
+    char a[PATHMAX];
+    char b[PATHMAX];
+    DWORD err;
+    DWORD a_attr, b_attr;
+} fs_diag_t;
+extern fs_diag_t fs_diag;
+void fs_diag_clear(void);
+
 int fs_join(char *out, const char *a, const char *b);   /* a\b; -1 if too long */
 int fs_is_dir(const char *p);
 int fs_is_file(const char *p);

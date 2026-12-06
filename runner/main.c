@@ -77,16 +77,16 @@ static void now_text(char *t)
     t[19] = '\0';
 }
 
-static void log3(const char *a, const char *b, const char *c)
+#define LOG_MSG_MAX 840
+
+static void log_write(const char *msg)
 {
-    char line[600], path[PATHMAX];
+    char line[LOG_MSG_MAX + 32], path[PATHMAX];
     HANDLE h;
     DWORD n;
     now_text(line);
     strcat(line, " ");
-    strncat(line, a, 150);
-    strncat(line, b, 150);
-    strncat(line, c, 250);
+    strncat(line, msg, LOG_MSG_MAX);
     strcat(line, "\r\n");
     out(line);
     if (fs_join(path, g_local, "runner.log") != 0)
@@ -100,12 +100,72 @@ static void log3(const char *a, const char *b, const char *c)
     CloseHandle(h);
 }
 
+static void log3(const char *a, const char *b, const char *c)
+{
+    char m[600];
+    m[0] = '\0';
+    strncat(m, a, 150);
+    strncat(m, b, 150);
+    strncat(m, c, 250);
+    log_write(m);
+}
+
 static void log_err(const char *a, const char *b, DWORD e)
 {
     char t[24] = " (error ";
     w9x_utoa(e, t + 8);
     strcat(t, ")");
     log3(a, b, t);
+}
+
+static void attr_text(char *out, DWORD a)
+{
+    if (a == FS_NO_ATTR) {
+        strcpy(out, "absent");
+    } else {
+        strcpy(out, "attributes 0x");
+        w9x_hex8(a, out + 13);
+    }
+}
+
+/* Logs "<who>: <what> failed: <op> error <n> [path] -> [path]" from fs_diag.
+ * who <= 30 bytes, what <= 60; the paths are at most PATHMAX - 1 each. */
+static void log_fs(const char *who, const char *what)
+{
+    char m[LOG_MSG_MAX], t[24];
+    m[0] = '\0';
+    strncat(m, who, 30);
+    strcat(m, ": ");
+    strncat(m, what, 60);
+    if (fs_diag.op == NULL) {
+        strcat(m, " failed (no filesystem error recorded)");
+        log_write(m);
+        return;
+    }
+    strcat(m, " failed: ");
+    strncat(m, fs_diag.op, 30);
+    strcat(m, " error ");
+    w9x_utoa(fs_diag.err, t);
+    strcat(m, t);
+    if (fs_diag.a[0] != '\0') {
+        strcat(m, " [");
+        strcat(m, fs_diag.a);
+        strcat(m, "]");
+    }
+    if (fs_diag.b[0] != '\0') {
+        strcat(m, " -> [");
+        strcat(m, fs_diag.b);
+        strcat(m, "]");
+    }
+    if (fs_diag.op[0] == 'M') {          /* MoveFileA: state after the failure */
+        strcat(m, "; afterwards source ");
+        attr_text(t, fs_diag.a_attr);
+        strcat(m, t);
+        strcat(m, ", destination ");
+        attr_text(t, fs_diag.b_attr);
+        strcat(m, t);
+    }
+    log_write(m);
 }
 
 /* ------------------------------------------------------------------ */
@@ -303,7 +363,7 @@ static void heartbeat(int force)
 {
     char buf[W9X_HEARTBEAT_LEN], path[PATHMAX], t[20];
     HANDLE h;
-    DWORD n = 0, now = GetTickCount();
+    DWORD n = 0, now = GetTickCount(), err = 0;
     BOOL ok;
 
     if (!g_root_ok || (!force && now - g_last_hb < W9X_HEARTBEAT_MS))
@@ -317,14 +377,21 @@ static void heartbeat(int force)
     h = CreateFileA(path, GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, NULL,
                     OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, NULL);
     ok = h != INVALID_HANDLE_VALUE;
+    if (!ok)
+        err = GetLastError();
     if (ok) {
         ok = WriteFile(h, buf, sizeof buf, &n, NULL) && n == sizeof buf;
-        if (ok && GetFileSize(h, NULL) != sizeof buf)
+        if (!ok)
+            err = GetLastError();
+        if (ok && GetFileSize(h, NULL) != sizeof buf) {
             ok = SetEndOfFile(h);
+            if (!ok)
+                err = GetLastError();
+        }
         CloseHandle(h);
     }
     if (!ok && !g_hb_failed)
-        log_err("heartbeat write failed", "", GetLastError());
+        log_err("heartbeat write failed", path, err);
     else if (ok && g_hb_failed)
         log3("heartbeat write recovered", "", "");
     g_hb_failed = !ok;
@@ -385,9 +452,17 @@ static int publish_output(const char *id, const char *name, int idx, w9x_result 
         pathf(dst, g_share, "results", id, name) != 0)
         return -1;
     rc = fs_copy(src, dst, W9X_MAX_OUTPUT, &r->out_size[idx], &r->out_crc[idx], &r->out_trunc[idx]);
-    if (rc == COPY_SRC_OPEN)
+    if (rc == COPY_SRC_OPEN) {
+        fs_diag_clear();             /* a missing local output is not an error */
         return fs_write_file(dst, "", 0);
+    }
     return rc == COPY_DST ? -1 : 0;
+}
+
+static int pub_fail(const char *id, const char *step)
+{
+    log_fs(id, step);
+    return -1;
 }
 
 static int publish_once(const char *id, w9x_result *r, const LARGE_INTEGER *t_claim,
@@ -400,11 +475,16 @@ static int publish_once(const char *id, w9x_result *r, const LARGE_INTEGER *t_cl
     LARGE_INTEGER now;
     long n;
 
+    fs_diag_clear();
     if (pathf(res, g_share, "results", id, NULL) != 0 || fs_mkdir(res) != 0 ||
         pathf(p, g_share, "results", id, "files") != 0 || fs_mkdir(p) != 0)
-        return -1;
-    if (publish_output(id, "stdout.txt", 0, r) != 0 || publish_output(id, "stderr.txt", 1, r) != 0)
-        return -1;
+        return pub_fail(id, "publish step 1 (create results directories)");
+    fs_diag_clear();
+    if (publish_output(id, "stdout.txt", 0, r) != 0)
+        return pub_fail(id, "publish step 2 (copy stdout.txt)");
+    fs_diag_clear();
+    if (publish_output(id, "stderr.txt", 1, r) != 0)
+        return pub_fail(id, "publish step 2 (copy stderr.txt)");
     /* r->collected is compacted only after every copy succeeded: a failed attempt
        leaves the list intact for the retry. */
     for (i = 0; i < r->ncollected; i++) {
@@ -413,12 +493,15 @@ static int publish_once(const char *id, w9x_result *r, const LARGE_INTEGER *t_cl
             r->collect_truncated = 1;
             continue;
         }
+        fs_diag_clear();
         if (pathf(dir, g_local, "work", id, "run") != 0 || fs_join(p, dir, r->collected[i]) != 0 ||
             pathf(dir, g_share, "results", id, "files") != 0 || fs_join(q, dir, r->collected[i]) != 0)
-            return -1;
+            return pub_fail(id, "publish step 2 (collected file path)");
         rc = fs_copy(p, q, W9X_MAX_COLLECTED_SIZE - total, &size, &crc, &trunc);
         if (rc == COPY_DST)
-            return -1;
+            return pub_fail(id, "publish step 2 (copy collected file)");
+        if (rc == COPY_SRC_OPEN || rc == COPY_SRC)
+            log_fs(id, "collecting a file (published without it)");
         if (rc == COPY_SRC_OPEN || rc == COPY_SRC) {
             if (r->error_stage[0] == '\0') {
                 r->error_stage = "collect";
@@ -448,22 +531,26 @@ static int publish_once(const char *id, w9x_result *r, const LARGE_INTEGER *t_cl
     }
     r->ncollected = k;
 
+    fs_diag_clear();
     if (pathf(p, g_share, "running", id, NULL) != 0 || pathf(q, g_share, "results", id, "job") != 0)
-        return -1;
+        return pub_fail(id, "publish step 3 (job directory path)");
     if (fs_is_dir(p) && fs_move(p, q) != 0)
-        return -1;
+        return pub_fail(id, "publish step 3 (move job directory)");
 
     tm_now(&now);
     if (t_end != NULL)
         r->collect_ms = tm_ms(t_end, &now);
     if (t_claim != NULL)
         r->total_ms = tm_ms(t_claim, &now);
+    fs_diag_clear();
     n = w9x_format_result(r, g_text, W9X_INI_MAX_FILE);
     if (n < 0 || pathf(p, g_share, "results", id, "result.tmp") != 0 ||
         pathf(q, g_share, "results", id, "result.ini") != 0)
-        return -1;
-    if (fs_write_file(p, g_text, (unsigned long)n) != 0 || fs_move(p, q) != 0)
-        return -1;
+        return pub_fail(id, "publish step 4 (format result.ini)");
+    if (fs_write_file(p, g_text, (unsigned long)n) != 0)
+        return pub_fail(id, "publish step 4 (write result.tmp)");
+    if (fs_move(p, q) != 0)
+        return pub_fail(id, "publish step 4 (rename result.tmp)");
     log3(id, ": published, state ", r->state);
     return 0;
 }
@@ -475,7 +562,12 @@ static int publish(const char *id, w9x_result *r, const LARGE_INTEGER *t_claim,
     unsigned long backoff = 2000;
     const char *saved = g_state;
     for (;;) {
-        if (check_root() == 0 && publish_once(id, r, t_claim, t_end) == 0) {
+        fs_diag_clear();
+        if (check_root() != 0) {
+            log3(id, ": publication: share root not usable: ", g_detail);
+            if (fs_diag.op != NULL)
+                log_fs(id, "root check");
+        } else if (publish_once(id, r, t_claim, t_end) == 0) {
             g_state = saved;
             return 0;
         }
@@ -529,8 +621,11 @@ static int recover_dir(const char *sub, const char *need)
         if (fs_join(dir, g_share, sub) != 0)
             return -1;
         g_ids.base = dir;
-        if (fs_list(dir, collect_id, &g_ids) != 0)
+        fs_diag_clear();
+        if (fs_list(dir, collect_id, &g_ids) != 0) {
+            log_fs("recovery", sub[1] == 'u' ? "listing running" : "listing results");
             return -1;
+        }
         for (i = 0; i < g_ids.n; i++) {
             w9x_result_init(&g_res, g_ids.id[i], g_instance);
             g_res.state = "interrupted";
@@ -631,6 +726,7 @@ static int prepare(const char *id, w9x_result *r, char *exe, char *run, const LA
     int i, trunc, rc;
     LARGE_INTEGER t;
 
+    fs_diag_clear();
     if (pathf(p, g_share, "running", id, "job.ini") != 0)
         rc = -1;
     else
@@ -640,7 +736,7 @@ static int prepare(const char *id, w9x_result *r, char *exe, char *run, const LA
         return -1;
     }
     if (rc != 0) {
-        fail(r, "infrastructure_error", "validate", "cannot read job.ini", GetLastError());
+        fail(r, "infrastructure_error", "validate", "cannot read job.ini", fs_diag.err);
         return -1;
     }
     if (w9x_job_parse(&g_spec, &g_ini, g_text, len, id, &err) != 0) {
@@ -649,7 +745,7 @@ static int prepare(const char *id, w9x_result *r, char *exe, char *run, const LA
     }
     memset(&dc, 0, sizeof dc);
     if (pathf(p, g_share, "running", id, NULL) != 0 || fs_list(p, check_entry, &dc) != 0) {
-        fail(r, "infrastructure_error", "validate", "cannot list the job directory", GetLastError());
+        fail(r, "infrastructure_error", "validate", "cannot list the job directory", fs_diag.err);
         return -1;
     }
     for (i = 0; i < g_spec.nfiles; i++)
@@ -672,7 +768,7 @@ static int prepare(const char *id, w9x_result *r, char *exe, char *run, const LA
     if (fs_is_dir(work))
         fs_delete_tree(work, 8);
     if (fs_mkdir(work) != 0 || fs_mkdir(run) != 0) {
-        fail(r, "infrastructure_error", "deploy", "cannot create the local work directory", GetLastError());
+        fail(r, "infrastructure_error", "deploy", "cannot create the local work directory", fs_diag.err);
         return -1;
     }
     for (i = 0; i < g_spec.nfiles; i++) {
@@ -683,7 +779,7 @@ static int prepare(const char *id, w9x_result *r, char *exe, char *run, const LA
         rc = fs_copy(p, q, W9X_MAX_FILE_SIZE, &size, &crc, &trunc);
         if (rc != COPY_OK) {
             fail(r, "infrastructure_error", "deploy", rc == COPY_DST ? "local write failed: "
-                 : "share read failed: ", GetLastError());
+                 : "share read failed: ", fs_diag.err);
             strcat(r->error_detail, g_spec.name[i]);
             return -1;
         }
@@ -694,7 +790,7 @@ static int prepare(const char *id, w9x_result *r, char *exe, char *run, const LA
         }
     }
     if (pathf(p, g_local, "work", id, "stdin.txt") != 0 || fs_write_file(p, "", 0) != 0) {
-        fail(r, "infrastructure_error", "deploy", "cannot create stdin.txt", GetLastError());
+        fail(r, "infrastructure_error", "deploy", "cannot create stdin.txt", fs_diag.err);
         return -1;
     }
     tm_now(&t);
@@ -769,12 +865,14 @@ static void run_job(const char *id)
     tm_now(&t_claim);
     if (pathf(src, g_share, "jobs", id, NULL) != 0 || pathf(dst, g_share, "running", id, NULL) != 0)
         return;
+    fs_diag_clear();
     if (fs_move(src, dst) != 0) {
         int in_run = fs_is_dir(dst), in_jobs = fs_is_dir(src);
         if (in_jobs && !in_run) {
-            log_err(id, ": claim failed, will retry", GetLastError());
+            log_fs(id, "claim (will retry)");
             return;
         }
+        log_fs(id, "claim");
         log3(id, ": claim ambiguous; not executed, recovery will report it", "");
         g_need_recovery = 1;
         return;
@@ -797,6 +895,8 @@ static void run_job(const char *id)
     } else {
         tm_now(&t_end);
         log3(id, ": not executed: ", r->error_detail);
+        if (fs_diag.op != NULL)
+            log_fs(id, "preparation");
     }
     now_text(r->end_local);
     publish(id, r, &t_claim, &t_end);
@@ -872,9 +972,13 @@ static void poll_once(void)
     pick_ctx c;
     char jobs[PATHMAX];
 
+    fs_diag_clear();
     if (check_root() != 0) {
-        if (g_root_ok)
+        if (g_root_ok) {
             log3("share root not usable: ", g_detail, "");
+            if (fs_diag.op != NULL)
+                log_fs("poll", "root check");
+        }
         g_root_ok = 0;
         g_state = "error";
         return;
@@ -898,8 +1002,9 @@ static void poll_once(void)
     if (fs_join(jobs, g_share, "jobs") != 0)
         return;
     c.jobs = jobs;
+    fs_diag_clear();
     if (fs_list(jobs, pick_entry, &c) != 0) {
-        log_err("cannot list jobs", "", GetLastError());
+        log_fs("poll", "listing jobs");
         return;
     }
     if (c.best[0] != '\0') {

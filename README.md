@@ -55,6 +55,7 @@ Documentation:
 - [SETUP](docs/SETUP.md): manual provisioning;
 - [USAGE](docs/USAGE.md): building, CLI reference, running and deploying the runner;
 - [IMPLEMENTATION](docs/IMPLEMENTATION.md): source layout and measurements;
+- [VALIDATION](docs/VALIDATION.md): hardware verification checklist and results;
 - [ROADMAP](docs/ROADMAP.md): milestones;
 - [DECISIONS](docs/DECISIONS.md): decision log;
 - [THIRD_PARTY](THIRD_PARTY.md): components and licenses.
@@ -79,7 +80,8 @@ A successful build is not a compatibility claim. Only runs on real hardware are.
 - **Runner:** Windows 95 or later. It imports `KERNEL32.DLL`, plus `USER32.DLL!CharUpperA`
   from the OpenWatcom runtime startup.
 - **Share:** a dedicated SMB share that both machines can read and write. It is
-  provisioned by hand (see [SETUP.md](docs/SETUP.md)).
+  provisioned by hand (see [SETUP.md](docs/SETUP.md)). Oplocks must be disabled on it
+  for Windows 9x clients (`oplocks = no`, `level2 oplocks = no`; D-027).
 
 ## Configuration
 

@@ -181,6 +181,31 @@ restrictions, the Microsoft and OpenWatcom C runtimes should produce the same `a
 The CLI checks this using `max_exe_path` from `runner.ini`, and the runner checks it
 again.
 
+`max_exe_path` is the length of the quoted local path to the executable **without the
+executable's name**: the opening quote, the directory path up to and including the last
+`\`, and the closing quote. The runner computes it from its local root. The 1023-byte
+limit counts every byte of the command line except the terminating NUL, so the
+runner's buffer is 1024 bytes. Worked example, with local root `C:\W9XRUNNER`, job
+`20261206-031522-7f3a9c1e`, executable `TEST.EXE` and arguments `-q`, `a b` and the empty
+argument:
+
+```
+"C:\W9XRUNNER\work\20261206-031522-7f3a9c1e\run\TEST.EXE" -q "a b" ""
+```
+
+| Part | Bytes |
+|---|---|
+| `"` + `C:\W9XRUNNER` (12) + `\work\` (6) + job ID (24) + `\run\` (5) + `"` | 49 = `max_exe_path` |
+| `TEST.EXE` | 8 → 57 |
+| ` -q`: separator and unquoted argument | 3 → 60 |
+| ` "a b"`: separator and argument quoted because it contains a space | 6 → 66 |
+| ` ""`: separator and empty argument, always quoted | 3 → 69 |
+| Command line length checked against 1023 | **69** |
+| Terminating NUL (not counted in the limit) | 1 → 70 bytes of buffer |
+
+So the CLI computes `max_exe_path + len(name) + Σ (1 + len(arg) + 2 if the argument is
+quoted)` and refuses the job if the result exceeds 1023.
+
 ## 7. Job publication (CLI)
 
 1. Create `jobs/<id>/`. This fails if the directory exists.
@@ -353,7 +378,7 @@ Section `[runner]`. Keys, in this order:
 | `state` | `starting`, `idle`, `busy`, `publishing`, `recovering`, `error` or `stopping` |
 | `job_id` | The current job, or empty |
 | `heartbeat_ms` | `2000` |
-| `max_exe_path` | The length of the quoted local path to the executable |
+| `max_exe_path` | The length of the quoted local path to the executable, without the executable's name (§6) |
 | `local_time` | The runner's wall clock. Informational only |
 | `detail` | Short text when `state=error`, at most 120 bytes, so the record always fits in 512 bytes |
 | `crc32` | The **last** line: the CRC-32 of every byte of the file before this line |

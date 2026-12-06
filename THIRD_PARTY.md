@@ -7,12 +7,14 @@ run W9xRunner, with their licenses and any redistribution obligations.
 | Component | Version | License | Use | Category |
 |---|---|---|---|---|
 | OpenWatcom C/C++ v2 (compiler, linker, tools) | 2.0 beta (development snapshot) | Sybase Open Watcom Public License 1.0 (OSI-approved) | Builds `W9XRUN.EXE`. `wdump` and `wdis` provide the static inspection | build tool |
-| OpenWatcom C runtime library and startup code (`clib3r`, `cstart`), plus the Win32 import library for `KERNEL32` | same | Sybase Open Watcom Public License 1.0 | **Linked statically into `W9XRUN.EXE`** | redistributed in the binary |
+| OpenWatcom C runtime library and startup code (`clib3r`, `cstart`), plus the Win32 import libraries for `KERNEL32` and `USER32` | same | Sybase Open Watcom Public License 1.0 | **Linked statically into `W9XRUN.EXE`** | redistributed in the binary |
 | Python standard library | 3.11 or later | PSF-2.0 | Runs the CLI. Not redistributed | runtime (host) |
 | GCC | as installed | GPL-3.0-or-later WITH GCC-exception-3.1 | Host builds and tests of the portable C code. Their output is never distributed | build tool |
 | Clang (sanitizer builds) | as installed | Apache-2.0 WITH LLVM-exception | Same as GCC | build tool |
 | GNU make | as installed | GPL-3.0-or-later | Build driver | build tool |
+| GNU binutils (`objdump`) | as installed | GPL-3.0-or-later | `make inspect`: PE headers, sections and imports | build tool |
 | `KERNEL32.DLL` | part of Windows | Microsoft (system component) | Imported by the runner. Not redistributed | platform |
+| `USER32.DLL` (`CharUpperA` only) | part of Windows | Microsoft (system component) | Imported by the OpenWatcom runtime startup (D-025). Not redistributed | platform |
 
 ## OpenWatcom runtime: redistribution requirements
 

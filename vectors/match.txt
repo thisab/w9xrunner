@@ -1,0 +1,26 @@
+# W9xRunner shared test vectors (read by runner/tests/test_core.c and tests/).
+# Fields are separated by one space. In every field, \xHH is a byte and \- is
+# the empty string; no other escapes. Lines starting with '#' are comments.
+# expect(1 match|0 no match) pattern name; case-insensitive, '*' any run, '?' one char
+1 *.log out.log
+1 *.LOG Out.Log
+0 *.log out.txt
+1 * anything.x
+0 *.* noext
+1 *.* a.b
+1 a?c abc
+0 a?c ac
+1 a*b*c axxbyyc
+0 a*b*c axxbyy
+1 *a* a
+1 OUT*.TXT out123.txt
+1 x* x
+0 ? ab
+1 ?? ab
+1 *.tar.gz x.tar.gz
+0 *.tar.gz x.tar.gzz
+1 *z aaaaaaaaaaaaz
+0 *z aaaaaaaaaaaa
+1 **a a
+0 abc ab
+0 ab abc

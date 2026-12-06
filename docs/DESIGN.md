@@ -35,7 +35,8 @@ local result store             jobs/ running/ results/       | CreateProcessA
 ### 2.1 Runner (`runner/`)
 
 A Win32 console program built with OpenWatcom v2 (`-bt=nt -3r -fpc`), with the runtime
-linked statically and `KERNEL32.DLL` as its only import.
+linked statically. It imports `KERNEL32.DLL`, plus `USER32.DLL!CharUpperA` from the
+OpenWatcom runtime startup (D-025).
 
 | File | Contents | Portable C89, host-tested |
 |---|---|---|
@@ -269,7 +270,8 @@ The build uses GNU make, run from the repository root:
 - `make sanitize`: the same, with Clang plus ASan and UBSan.
 - `make runner WATCOM=<path>`: builds `build/ow/W9XRUN.EXE`. The portable files are
   compiled with `-za`. The Win32 files need OpenWatcom extensions for `windows.h`.
-- `make inspect`: runs `wdump` to check that `KERNEL32.DLL` is the only import, and a
+- `make inspect`: checks the imports with `objdump` (`KERNEL32.DLL`, plus only
+  `CharUpperA` from `USER32.DLL`, D-025), and runs a
   `wdis` scan for instructions above the 386 (`cpuid`, `rdtsc`, `cmov*`, `bswap`,
   `cmpxchg`, `xadd`) and for x87 instructions. Its output is a static assessment only.
 

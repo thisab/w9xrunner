@@ -253,7 +253,8 @@ after each copy. The same CRC also protects the heartbeat.
 ## D-018 · 2026-12-06 · Build and portability strategy · approved
 
 **Decision.** GNU make with OpenWatcom v2 (`wcc386 -bt=nt -3r -fpc`, `wlink system nt`).
-The runtime is linked statically, and `KERNEL32.DLL` is the only import. The parsing and
+The runtime is linked statically, and `KERNEL32.DLL` is the only import (amended by
+D-025: plus `USER32.DLL!CharUpperA` from the runtime startup). The parsing and
 validation code is portable C89, tested on Linux with GCC and with Clang under sanitizers.
 The C and Python tests share the same vectors. Redistribution of the runtime follows
 `THIRD_PARTY.md`.
@@ -339,3 +340,35 @@ verification list on the Windows 98 machine. No new features or document expansi
 until a hardware run shows a concrete need. The safety rules stay exactly as designed.
 
 **Rationale.** The remaining open points can only be settled on the hardware.
+
+## D-025 · 2026-12-06 · OpenWatcom runtime import of `USER32.DLL!CharUpperA` · approved
+
+**Decision.** `W9XRUN.EXE` imports `KERNEL32.DLL` and, from the OpenWatcom runtime
+startup only, `USER32.DLL!CharUpperA`. The runtime startup code is not replaced.
+`make inspect` accepts exactly this set: any `KERNEL32.DLL` function, and `CharUpperA`
+as the only `USER32.DLL` function. Any other DLL or `USER32` function fails the
+inspection. Amends D-018.
+
+**Evidence.** The M1 link map shows that the import comes from the runtime module
+`mbcupper.c`, which the startup's environment and multibyte initialization
+(`setenvp.c`, `putenv.c`, `mbinit.c`) pull in. The runner's own code does not call it.
+
+**Alternatives.** A custom startup without the multibyte code, which would mean
+maintaining modified runtime code (OWPL §2.2(b)–(c)). Linking a stub `CharUpperA`.
+
+**Rationale.** `USER32.DLL` and `CharUpperA` are part of every Windows 95/98
+installation. Replacing runtime startup code adds risk and license obligations for no
+practical gain. Whether every import resolves on the real systems is checked on the
+hardware (ROADMAP M2).
+
+## D-026 · 2026-12-06 · Definition of `max_exe_path` · approved
+
+**Decision.** `max_exe_path` in `runner.ini` is the length of the quoted local
+executable path without the executable's name. The CLI adds the name and the
+arguments, and the limit of 1023 bytes excludes the terminating NUL (PROTOCOL §6, with
+a worked example). This is an editorial clarification. It changes no behaviour of the
+protocol 1.0 implementation.
+
+**Rationale.** The earlier wording ("the length of the quoted local path to the
+executable") could be read as including the name. The implementation and the shared
+vectors use the definition above.

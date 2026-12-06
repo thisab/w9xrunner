@@ -5,9 +5,10 @@ native Win32 runner and Linux CLI.
 
 Repository: https://github.com/thisab/w9xrunner
 
-> **Status: design approved and frozen.** Nothing is implemented yet. This README describes the
-> **planned** system. A feature is marked "implemented", and later "verified on
-> hardware", only once that is actually true.
+> **Status: implemented (M1), not yet verified on hardware.** The runner and the CLI
+> exist and pass the host tests against a simulated runner. Nothing has run on Windows
+> 95/98 yet. A feature is marked "verified on hardware" only once that is actually
+> true.
 
 ## Motivation
 
@@ -52,6 +53,8 @@ Documentation:
 - [PROTOCOL](docs/PROTOCOL.md): the normative job protocol;
 - [SECURITY](docs/SECURITY.md): threat model and filesystem safeguards;
 - [SETUP](docs/SETUP.md): manual provisioning;
+- [USAGE](docs/USAGE.md): building, CLI reference, running and deploying the runner;
+- [IMPLEMENTATION](docs/IMPLEMENTATION.md): source layout and measurements;
 - [ROADMAP](docs/ROADMAP.md): milestones;
 - [DECISIONS](docs/DECISIONS.md): decision log;
 - [THIRD_PARTY](THIRD_PARTY.md): components and licenses.
@@ -67,13 +70,14 @@ Documentation:
 
 A successful build is not a compatibility claim. Only runs on real hardware are.
 
-## Requirements (planned)
+## Requirements
 
 - **Build:** OpenWatcom v2 (pass `WATCOM=<install dir>` to make), GNU make, and GCC or
   Clang for the host tests.
 - **CLI:** Python 3.11+ with the standard library only. The share must already be
   mounted. W9xRunner never mounts anything.
-- **Runner:** Windows 95 or later. It imports only `KERNEL32.DLL`.
+- **Runner:** Windows 95 or later. It imports `KERNEL32.DLL`, plus `USER32.DLL!CharUpperA`
+  from the OpenWatcom runtime startup.
 - **Share:** a dedicated SMB share that both machines can read and write. It is
   provisioned by hand (see [SETUP.md](docs/SETUP.md)).
 
@@ -84,7 +88,7 @@ names, addresses, paths and forbidden locations stay out of the repository. The 
 section configures the Linux CLI. The `[runner]` section is copied to
 `C:\W9XRUNNER\config.ini` on the test machine.
 
-## Planned usage
+## Usage
 
 ```sh
 w9xrun run build/PROG.EXE -- -q                   # submit, wait, print, exit with the mapped remote status
@@ -116,9 +120,9 @@ output.
 
 | Area | Planned | Implemented | Verified on hardware |
 |---|---|---|---|
-| Protocol 1.0 | drafted | – | – |
-| Linux CLI | yes | – | – |
-| Win32 runner | yes | – | – |
+| Protocol 1.0 | frozen | yes (host tests) | – |
+| Linux CLI | yes | yes (host tests) | – |
+| Win32 runner | yes | yes (builds; static inspection only) | – |
 | Windows 98 SE / Pentium III | yes | – | – |
 | Windows 95, 486 | yes | – | – |
 
@@ -141,6 +145,8 @@ expose W9xRunner to the Internet. See [SECURITY.md](docs/SECURITY.md).
 - A timeout kills only the main process. Its child processes may survive.
 - An interrupted job is never rerun, so it may have run partly.
 - Polling adds about 2 s of latency, plus SMB caching on 9x.
+- The runner is single-threaded: its heartbeat pauses while it is blocked on the share,
+  for example during a long copy. `status` may then report it as stale.
 - A complete hang of Windows needs a manual reset.
 
 ## License

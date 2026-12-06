@@ -9,7 +9,7 @@ the next starts only after explicit approval. Verification levels are **planned*
 | Step | Status |
 |---|---|
 | M0 Design | approved and frozen (2026-12-06) |
-| M1 Implementation: runner, CLI, tests | planned |
+| M1 Implementation: runner, CLI, tests | implemented, under review |
 | M2 Hardware verification on Windows 98 SE | planned |
 
 No further features or document expansion until a hardware run shows a concrete need.
@@ -46,8 +46,9 @@ They cover:
 
 **Acceptance criteria:**
 - `make test` and `make sanitize` pass, with strict C89 and warnings treated as errors.
-- `make runner` produces `W9XRUN.EXE`, and `make inspect` shows only `KERNEL32.DLL` as an
-  import.
+- `make runner` produces `W9XRUN.EXE`, and `make inspect` shows only `KERNEL32.DLL` and
+  `USER32.DLL!CharUpperA` (D-025) as
+  imports.
 - The C and Python validators agree on every shared vector.
 - A full test run accesses nothing outside its temporary tree (checked with `strace -f
   -e trace=file` where available).

@@ -183,7 +183,12 @@ long w9x_format_result(const w9x_result *r, char *out, unsigned long cap)
     w9x_buf_kv(&b, "runner_instance", r->instance);
     w9x_buf_kv(&b, "job_id", r->job_id);
     w9x_buf_kv(&b, "state", r->state);
-    w9x_buf_kopt(&b, "exit_code", r->exit_code);
+    /* every value is a valid exit code (0xFFFFFFFF included): the state, not
+     * W9X_UNSET, decides whether the field is empty (PROTOCOL 9.1) */
+    if (strcmp(r->state, "completed") == 0)
+        w9x_buf_ku(&b, "exit_code", r->exit_code);
+    else
+        w9x_buf_kv(&b, "exit_code", "");
     w9x_buf_kv(&b, "timed_out", strcmp(r->state, "timed_out") == 0 ? "1" : "0");
     w9x_buf_kv(&b, "error_stage", r->error_stage);
     w9x_buf_kopt(&b, "error_code", r->error_code);

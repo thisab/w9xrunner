@@ -1,10 +1,16 @@
 # W9xRunner security model
 
-Status: **design frozen (approved 2026-12-06).** None of the safeguards below is implemented yet.
+Status: design approved 2026-12-06. The safeguards below are implemented (M1). Physical results are in VALIDATION.md.
 
-**W9xRunner is not a secure remote execution service.** It is a development tool for a
-trusted operator on an isolated or trusted local network. Never expose it to untrusted
-users or to the Internet.
+**W9xRunner is not a secure remote execution service, and it is not a sandbox.** It is a
+development tool for a trusted operator on an isolated or trusted local network. Never
+expose it to untrusted users or to the Internet.
+
+Submitted executables run as ordinary processes of the Windows session that started the
+runner. They inherit its permissions and every resource it can reach: all local drives,
+mapped drives, UNC shares, the network, and the runner's own files. The runner's path
+checks protect against the runner's own mistakes, never against a submitted program.
+No test, including a comparison of directory listings, shows otherwise.
 
 ## 1. What is protected, and from what
 

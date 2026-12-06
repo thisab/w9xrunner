@@ -226,6 +226,16 @@ static void unit(void)
     CHECK((s = w9x_ini_get(&ini, "result", "error_detail")) != NULL && strcmp(s, "bad?byte") == 0);
     CHECK((s = w9x_ini_get(&ini, "result", "collected1_crc32")) != NULL && strcmp(s, "12345678") == 0);
     CHECK(w9x_format_result(&res, text, 100) == -1);
+    /* exit code 0xFFFFFFFF is a real exit code, not "unset" (seen on Windows 98
+     * for faulting processes): completed results always carry a number */
+    res.exit_code = 0xFFFFFFFFUL;
+    n = w9x_format_result(&res, text, sizeof text);
+    CHECK(n > 0 && w9x_ini_parse(&ini, text, (unsigned long)n) == 0);
+    CHECK((s = w9x_ini_get(&ini, "result", "exit_code")) != NULL && strcmp(s, "4294967295") == 0);
+    res.state = "timed_out";
+    n = w9x_format_result(&res, text, sizeof text);
+    CHECK(n > 0 && w9x_ini_parse(&ini, text, (unsigned long)n) == 0);
+    CHECK((s = w9x_ini_get(&ini, "result", "exit_code")) != NULL && s[0] == '\0');
 
     /* heartbeat: fixed length, CRC, tamper detection */
     w9x_format_heartbeat(buf, "0badcafe", 4294967295UL, "busy", "20261206-031522-7f3a9c1e", 45,

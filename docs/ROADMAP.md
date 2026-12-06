@@ -9,8 +9,8 @@ the next starts only after explicit approval. Verification levels are **planned*
 | Step | Status |
 |---|---|
 | M0 Design | approved and frozen (2026-12-06) |
-| M1 Implementation: runner, CLI, tests | implemented, under review |
-| M2 Hardware verification on Windows 98 SE | planned |
+| M1 Implementation: runner, CLI, tests | done (`f350a1f`) |
+| M2 Hardware verification on Windows 98 SE | done: mandatory scope passed; optional tests not executed (VALIDATION.md §7) |
 
 No further features or document expansion until a hardware run shows a concrete need.
 
@@ -90,9 +90,14 @@ They cover:
 | 16 | QPC frequency and GetTickCount resolution | the timing source |
 | 17 | Idle CPU, memory, A/B benchmark | resource consumption |
 | 18 | Through the GVFS mount: rename, `fsync`, `O_NOFOLLOW` and `dir_fd` operations, `lstat`, mtime | the CLI's assumptions (D-023) |
-| 19 | No file touched outside the share root and `C:\W9XRUNNER` | containment on the real machine |
+| 19 | No file touched outside the share root and `C:\W9XRUNNER` | *optional (D-028)*: a listing comparison, not a containment proof |
+
+**Scope (revised, D-028).** Tests 11, 12, 13 and 19 and the publication-retry test
+(H-PUB) are optional and are not part of acceptance. Their results are recorded only if
+they are run (VALIDATION.md §3.1).
 
 **Acceptance criteria:**
+- The mandatory tests in VALIDATION.md §3.1 pass on the Windows 98 SE machine.
 - Every result is recorded as observed, failures included, in `docs/VALIDATION.md`.
 - Each deviation leads to a fix or a documented limitation.
 - Windows 95 and the 486 stay **unverified** until they are tested on real hardware.

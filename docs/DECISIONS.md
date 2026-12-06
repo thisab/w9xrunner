@@ -403,3 +403,67 @@ the server. Samba then refuses to rename the directory that contains it. Without
 oplocks, the client closes its server handles when the runner does. The cost is the
 loss of client-side caching on a share that carries only small job files.
 
+## D-028 · 2026-12-06 · Reduced M2 acceptance scope · approved
+
+**Decision.** M2 acceptance covers normal operation on the Windows 98 SE machine:
+- publication, execution and collection;
+- arguments, outputs and exit codes, timeouts, the heartbeat and crash handling;
+- long names over SMB and GVFS;
+- the SplitWeb end-to-end run.
+
+The infrastructure-failure tests (killed runner H11, network loss H12, second runner H13,
+publication retry H-PUB) and the listing comparison H19 become optional. They stay
+documented and in the driver, marked as not executed, and no validation is claimed for
+them. No recovery mechanism, safety check, diagnostic or automated test is removed.
+
+**Rationale.** W9xRunner is an internal development tool for SplitWeb, not a
+high-availability service. The physical results, the host tests and sanitizers, and the
+successful SplitWeb integration give sufficient confidence for that use. The priority is
+to resume SplitWeb development. A listing comparison (H19) cannot establish
+containment, and W9xRunner does not provide containment: submitted programs run with the
+Windows user's full permissions (SECURITY.md).
+
+**Alternatives.** Running every planned infrastructure-failure test before closing M2.
+
+## D-029 · 2026-12-06 · Exit-code field presence follows the job state · approved
+
+**Context.** The first H10 run on Windows 98 SE (VALIDATION.md §4.4) recorded both crash
+tests as failed. The CLI reported local status 105, `invalid number ''`, for both jobs.
+The cause was two defects:
+- **Serialization (runner).** `result.ini` was formatted with 0xFFFFFFFF as the
+  "unset" value of `exit_code`, and an unset value was written empty. 0xFFFFFFFF is a
+  valid Win32 exit code. Both crashed programs ended with it, so their completed
+  results got `exit_code=` (empty), against PROTOCOL §9.1. The CLI correctly rejected
+  them, and the results could not be collected.
+- **Reporting (driver).** `hwtests/m2.py` recorded only selected fields of the CLI's
+  output, so the CLI's error message was lost. It also judged a CLI failure as a runner
+  failure.
+
+**Decision.**
+- The runner writes `exit_code` as a number whenever `state=completed`, and empty
+  otherwise. The job state decides whether the field is present; no value of the
+  32-bit exit-code domain is reserved. The protocol is unchanged: this is what §9.1
+  already requires.
+- A host test covers 0xFFFFFFFF for a completed job, and an empty field for a timed-out
+  job.
+- The driver records the CLI's error and the job id. A run with no result metadata is
+  recorded as `error`, not as a runner failure.
+- H10 acceptance no longer requires specific NT exception codes. Each crash must give a
+  completed job with a valid nonzero 32-bit exit code, recorded as observed, a published
+  and collected result, no blocking dialog or manual action, and an idle runner
+  afterwards. Which component chose the exit code is outside W9xRunner's scope.
+- H04-MAX checks exit code 4294967295 without a crash (`T_EXIT`), independently of
+  crash handling.
+- The original failed records are kept unchanged. The two uncollectable published
+  results and the empty local temporary directories are left as they are.
+
+**Alternatives.**
+- Accepting an empty `exit_code` for completed jobs in the CLI. That would hide a
+  protocol violation and lose the exit code.
+- A separate "has exit code" flag. That would be redundant, since the state already
+  says it.
+
+**Outcome (2026-12-06).** Rerun on the Windows 98 SE machine with the corrected build
+(VALIDATION.md §4.5): H04-MAX and H10 pass. Both crashing programs ended with exit code
+0xFFFFFFFF, which was published and collected.
+

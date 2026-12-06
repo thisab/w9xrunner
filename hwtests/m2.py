@@ -170,6 +170,22 @@ def h04_exit_codes(log, a):
     return ok
 
 
+def h04_max(log, a):
+    """The whole exit-code domain, without a crash: 0xFFFFFFFF is a valid exit
+    code and must not be confused with an empty field (D-029)."""
+    code = 0xFFFFFFFF
+    st, info = run(log, "H04-MAX", exe("T_EXIT.EXE"), ["4294967295"])
+    store = info.get("store")
+    collected = bool(store) and os.path.isfile(os.path.join(store, "collected.ok"))
+    return check(log, "H04-MAX exit code 4294967295 (0xFFFFFFFF) without a crash",
+                 st == 100 and info.get("state") == "completed" and info.get("exit_code") == code
+                 and collected,
+                 {"status": st, "state": info.get("state"), "exit_code": info.get("exit_code"),
+                  "collected": collected, "cli_error": info.get("error"),
+                  "job_id": info.get("job_id")},
+                 {"status": 100, "state": "completed", "exit_code": code, "collected": True})
+
+
 ARG_CASES = [["plain"], ["a b"], [""], ["-q", "--long=x", "/flag"], ["back\\slash"],
              ["trail\\"], ["a\\ b"], ["%PATH%", "^&|<>"], ["'single'", "multi  space"],
              ["x", "", "y", ""]]
@@ -255,18 +271,60 @@ def h09_heartbeat(log, a):
 
 
 def h10_crash(log, a):
+    """Crash handling (acceptance revised 2026-12-06): the crashing program runs
+    and ends, the job is completed with a valid nonzero 32-bit exit code (any
+    value; the actual codes are recorded, not compared with NT exception codes),
+    the result is published and collected, nothing blocks or needs manual action,
+    and the runner is idle afterwards. An inherited SetErrorMode is not proof
+    that no dialog appears: the operator watches the screen."""
     st, info = run(log, "H10", exe("T_CRASH.EXE"), ["errmode"])
     log.record("H10 error mode inherited by the job", "observed",
                local_text(info, "stdout_path").strip())
     ok = True
-    for mode, code in (("null", 0xC0000005), ("div", 0xC0000094)):
+    for mode in ("null", "div"):
+        ask("Watch the test machine's screen. Press Enter to submit the '%s' crash." % mode)
         st, info = run(log, "H10", exe("T_CRASH.EXE"), [mode], timeout=30, wait=300)
-        ok &= check(log, "H10 crash %s, no blocking dialog" % mode,
-                    info.get("state") == "completed" and info.get("exit_code") == code,
-                    {"status": st, "state": info.get("state"), "exit_code": info.get("exit_code")},
-                    {"state": "completed", "exit_code": code})
-    manual(log, "H10 crash dialogs on screen", ["Look at the test machine's screen."],
-           ["Did any error dialog appear during H10 (describe)?"])
+        print("  result: state %s, exit code %s" % (info.get("state"), info.get("exit_code_hex")))
+        if info.get("error"):
+            print("  CLI error (status %s): %s" % (st, info["error"]))
+        blocked = ask("Did a blocking error dialog appear, or was any manual action needed "
+                      "for this crash? Answer 'no', or 'yes: <what happened>'.")
+        seen = ask("Anything else shown on the 98 screen (title and text), or 'none'?")
+        code = info.get("exit_code")
+        store = info.get("store")
+        collected = bool(store) and os.path.isfile(os.path.join(store, "collected.ok"))
+        observed = {"status": st, "state": info.get("state"), "exit_code": code,
+                    "exit_code_hex": info.get("exit_code_hex"), "exec_ms": info.get("exec_ms"),
+                    "collected": collected, "blocking_or_manual": blocked, "screen": seen,
+                    "cli_error": info.get("error"), "job_id": info.get("job_id")}
+        expected = {"state": "completed", "exit_code": "1-4294967295 (any)",
+                    "status": "exit code if <= 99, else 100",
+                    "collected": True, "blocking_or_manual": "no"}
+        title = "H10 crash %s: completed, nonzero exit code, collected, nothing blocked" % mode
+        if info.get("state") is None:
+            # no result metadata: the CLI failed, so the runner is not judged here
+            log.record(title, "error", observed, expected)
+            ok = False
+            continue
+        code_ok = isinstance(code, int) and 0 < code <= 0xFFFFFFFF
+        ok &= check(log, title,
+                    info.get("state") == "completed" and code_ok and collected
+                    and st == (code if code <= 99 else 100)
+                    and blocked.lower().startswith("no"),
+                    observed, expected)
+    st, info, _ = cli("status")
+    rn = (info or {}).get("runner") or {}
+    ok &= check(log, "H10 runner idle and responsive after the crashes",
+                st == 0 and rn.get("liveness") == "alive" and rn.get("state") == "idle",
+                {"status": st, "liveness": rn.get("liveness"), "state": rn.get("state")},
+                {"status": 0, "liveness": "alive", "state": "idle"})
+    print("\n== H10 observations (recorded, not part of the verdict)")
+    print("  - Check C:\\WINDOWS\\DRWATSON for new .WLG files, and the runner console.")
+    log.record("H10 traces after the crashes", "observed",
+               {"Dr. Watson logs or other traces": ask("New Dr. Watson logs or other traces "
+                                                       "(list them, or 'none')?"),
+                "runner console": ask("Runner console after the crashes (anything unusual, "
+                                      "or 'normal')?")})
     return ok
 
 
@@ -422,11 +480,15 @@ def h19_containment(log, a):
 
 
 AUTOMATED = [("H01", h01_status), ("H02", h02_probe), ("H03", h03_output),
-             ("H04", h04_exit_codes), ("H05", h05_args), ("H06", h06_cmdline_limit),
-             ("H07", h07_patterns), ("H08", h08_timeouts), ("H09", h09_heartbeat),
+             ("H04", h04_exit_codes), ("H04-MAX", h04_max), ("H05", h05_args),
+             ("H06", h06_cmdline_limit), ("H07", h07_patterns), ("H08", h08_timeouts), ("H09", h09_heartbeat),
              ("H10", h10_crash), ("H18", h18_names), ("H11", h11_interrupted),
              ("H-PUB", h_pub), ("H12", h12_network), ("H13", h13_second),
              ("H17", h17_resources), ("H19", h19_containment), ("H20", h20_sw_test)]
+
+
+# Optional tests (D-028): never part of a default run; only with --only.
+OPTIONAL = {"H11", "H12", "H13", "H-PUB", "H19"}
 
 
 def main():
@@ -441,7 +503,7 @@ def main():
     a = p.parse_args()
     if a.list:
         for tid, fn in AUTOMATED:
-            print(tid, fn.__name__)
+            print(tid, fn.__name__, "(optional)" if tid in OPTIONAL else "")
         return 0
     if not a.setup_confirmed:
         sys.exit("refusing to run: pass --setup-confirmed once the share is provisioned "
@@ -452,6 +514,8 @@ def main():
     for tid, fn in AUTOMATED:
         if only and tid not in only:
             continue
+        if not only and tid in OPTIONAL:
+            continue            # optional (D-028): run only when named with --only
         if tid == "H20" and not only and any(v == "fail" for _, v in log.summary):
             log.record("H20 SplitWeb SW_TEST.EXE end to end", "skipped",
                        "basic tests failed; H20 runs only after they pass")

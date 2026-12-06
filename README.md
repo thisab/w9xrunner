@@ -5,10 +5,10 @@ native Win32 runner and Linux CLI.
 
 Repository: https://github.com/thisab/w9xrunner
 
-> **Status: implemented (M1), not yet verified on hardware.** The runner and the CLI
-> exist and pass the host tests against a simulated runner. Nothing has run on Windows
-> 95/98 yet. A feature is marked "verified on hardware" only once that is actually
-> true.
+> **Status: verified on hardware (M2 complete).** Normal operation is verified on
+> Windows 98 SE on a Pentium III (docs/VALIDATION.md). Windows 95, 486-class machines
+> and the infrastructure-failure paths are **not** verified. A feature is marked
+> "verified on hardware" only once that is actually true.
 
 ## Motivation
 
@@ -64,7 +64,7 @@ Documentation:
 
 | Platform | Status |
 |---|---|
-| Windows 98 SE on a Pentium III | first validation target. Not yet verified |
+| Windows 98 SE on a Pentium III | verified for normal operation (M2, VALIDATION.md) |
 | Windows 95 | design target. **Unverified** |
 | 386/486-class CPUs without an FPU | design target. **Unverified** |
 | Linux with Python 3.11+ and the share mounted through CIFS or GVFS | CLI host |
@@ -122,11 +122,11 @@ output.
 
 | Area | Planned | Implemented | Verified on hardware |
 |---|---|---|---|
-| Protocol 1.0 | frozen | yes (host tests) | – |
-| Linux CLI | yes | yes (host tests) | – |
-| Win32 runner | yes | yes (builds; static inspection only) | – |
-| Windows 98 SE / Pentium III | yes | – | – |
-| Windows 95, 486 | yes | – | – |
+| Protocol 1.0 | frozen | yes (host tests) | with Windows 98 SE (M2) |
+| Linux CLI | yes | yes (host tests) | against Windows 98 SE, share through GVFS (M2) |
+| Win32 runner | yes | yes (host tests of the C core and diagnostics; static inspection) | Windows 98 SE |
+| Windows 98 SE / Pentium III | yes | yes | normal operation (M2); failure paths not verified |
+| Windows 95, 486 | yes | same runner build | – (not verified) |
 
 ## Security warning
 
@@ -150,6 +150,11 @@ expose W9xRunner to the Internet. See [SECURITY.md](docs/SECURITY.md).
 - The runner is single-threaded: its heartbeat pauses while it is blocked on the share,
   for example during a long copy. `status` may then report it as stale.
 - A complete hang of Windows needs a manual reset.
+- **Not a sandbox:** submitted programs run with the permissions and reach of the
+  Windows user who started the runner (SECURITY.md).
+- Verified on hardware: Windows 98 SE on a Pentium III only, for normal operation.
+  Infrastructure-failure behaviour (network loss, killed runner, second runner) is not
+  verified on hardware (VALIDATION.md §7).
 
 ## License
 

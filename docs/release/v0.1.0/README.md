@@ -13,7 +13,7 @@ lines are unchanged.
 
 | File | Purpose |
 |---|---|
-| `RELEASE_NOTES.md` | Proposed release body: the published body with the Assets and Licenses sections amended. Replace `<DATE>` before publishing |
+| `RELEASE_NOTES.md` | Final proposed release body: the published body with the Assets and Licenses sections amended, dated 2026-12-09. It links to `THIRD_PARTY.md` at commit `1050bfc`, which must be pushed first |
 | `NOTICE.TXT` | New standalone asset (CRLF). It adds the runtime copyright notices and the pinned source revision to the ZIP's notice |
 | `OWPL.TXT` | New standalone asset. Byte-identical to `OWPL.TXT` in the published ZIP (SHA-256 `7221bdce…8e9d`) |
 | `SHA256SUMS.txt` | Proposed replacement for the published checksum file: the two existing lines unchanged, plus `NOTICE.TXT` and `OWPL.TXT` |
@@ -23,7 +23,8 @@ supplements it and says so.
 
 ## Publishing, once approved
 
-Run these from this directory, after replacing `<DATE>` in `RELEASE_NOTES.md`:
+Push the repository first, so that the commit-pinned link resolves. Then run these from
+this directory:
 
 ```sh
 sha256sum -c SHA256SUMS.txt --ignore-missing

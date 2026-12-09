@@ -76,6 +76,6 @@ W9xRunner is MIT-licensed. `W9XRUN.EXE` contains unmodified portions of the Open
 
 That revision is inferred from upstream CI evidence and has not been independently confirmed. The toolchain archive used for the build (Open Watcom 2.0 beta, 2026-12-05) is byte-identical to the one published with the upstream release [`2026-12-05-Build`](https://github.com/open-watcom/open-watcom-v2/releases/tag/2026-12-05-Build), whose tag points to commit `863c45c`. The toolchain was not rebuilt from source.
 
-See `NOTICE.TXT` and `OWPL.TXT`, here or in the ZIP, and [`THIRD_PARTY.md`](https://github.com/thisab/w9xrunner/blob/main/THIRD_PARTY.md). The `NOTICE.TXT` attached to this release also reproduces the runtime copyright notices. The ZIP is unchanged.
+See `NOTICE.TXT` and `OWPL.TXT`, here or in the ZIP, and [`THIRD_PARTY.md`](https://github.com/thisab/w9xrunner/blob/1050bfcc3f86801bbbd7c58951f99512db4f59b2/THIRD_PARTY.md) (at commit `1050bfc`). The `NOTICE.TXT` attached to this release also reproduces the runtime copyright notices. The ZIP is unchanged.
 
-*Amended on <DATE>: added the pinned runtime source revision and the standalone `NOTICE.TXT` and `OWPL.TXT`. `W9XRUN.EXE` and the ZIP are unchanged.*
+*Amended on 2026-12-09: added the pinned runtime source revision and the standalone `NOTICE.TXT` and `OWPL.TXT`. `W9XRUN.EXE` and the ZIP are unchanged.*

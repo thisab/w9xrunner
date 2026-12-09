@@ -41,6 +41,8 @@ that commit from 08:10 to 09:39 UTC on 2026-12-05. The compiler and linker build
 fall inside that run, and the toolchain archive is byte-identical to the archive
 attached to that release. The binaries were not rebuilt from source, so the
 correspondence rests on upstream's CI. It is not the result of a reproducible build.
+This is the "dated-release match" level of the provenance policy (USAGE.md §6): strong
+evidence, but distinct from an independently reproduced toolchain build.
 The `Current-build` tag moves with every daily build and no longer identifies this
 toolchain.
 
@@ -67,6 +69,9 @@ The runtime is unmodified.
 - the release link map, objects and executable;
 - the published release assets;
 - a provenance note and a SHA-256 list.
+
+This evidence is kept outside Git on purpose. An independent backup is needed, because
+the local directory is the only copy and upstream rolling tags move.
 
 ## Runtime copyright notices
 

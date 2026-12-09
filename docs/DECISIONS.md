@@ -508,3 +508,29 @@ technical interpretation, not as a definitive legal determination.
 not a compiler produced it. The measures above meet the explicit §2.2(d) and §2.2(e)
 conditions with documentation alone. They also record enough evidence to identify the
 exact runtime source later, which upstream's rolling tags would otherwise lose.
+
+## D-031 · 2026-12-09 · Toolchain provenance policy for binary releases · approved
+
+**Decision.** Every binary release states the provenance level of its OpenWatcom
+toolchain, using the wording of USAGE.md §6:
+- **reproduced:** confirmed by an independent rebuild;
+- **dated-release match:** the toolchain archive is byte-identical to an asset of a
+  dated upstream release whose tag points to the commit. Stated as "inferred from CI
+  evidence, not independently confirmed";
+- **rolling only:** not sufficient for a release.
+
+The toolchain archive is preserved, with its SHA-256, before the release build. The
+evidence stays outside Git, in `archive/v<version>/`, with an independent backup.
+Release 0.1.0 is at the dated-release match level (upstream `2026-12-05-Build`, commit
+`863c45c`). Licensing documents referenced from published releases use immutable,
+commit-pinned URLs.
+
+**Alternatives.**
+- Recording only the version banner. It does not identify a revision.
+- Referring to the rolling `Current-build` tag, which moves daily.
+- Committing the toolchain and source archives to Git: about 220 MB of third-party
+  binaries in the repository.
+
+**Rationale.** Upstream publishes daily builds under moving tags. A byte-identical
+match with a dated release ties the toolchain to a commit at low cost. Naming the level
+explicitly keeps strong evidence apart from a reproduced build.

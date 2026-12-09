@@ -1,7 +1,21 @@
 # Using W9xRunner
 
-Status: implemented (M1) and tested on Linux against a simulated runner only. **Nothing
-here has been verified on Windows 95/98 hardware yet** (ROADMAP M2).
+Status: implemented (M1). Normal operation is **verified on hardware** (M2, 2026-12-06):
+Windows 98 SE on a Pentium III, with the CLI on Linux reaching the share through GVFS
+(VALIDATION.md §7). The validated `W9XRUN.EXE` has SHA-256
+`7839499b997301411b7370d2ecf332afc4c6265e553ac2015c925ccea5f12d5b`.
+
+Most mandatory tests ran on an earlier, unrecorded runner build, and only H04-MAX and
+H10 ran on the validated build.
+
+**Not verified on hardware:**
+- Windows 95, 486-class and FPU-less machines;
+- the Microsoft C runtime's argument parsing;
+- behaviour after a network loss, after the runner is killed during a job, or with a
+  second runner;
+- the Win32-only publication-retry fix.
+
+The optional tests were not executed. VALIDATION.md §7 lists every limitation.
 
 Placeholders: share `W9XRUNNER` on server `fileserver`, Windows drive `W:`, local root
 `C:\W9XRUNNER`. The real values belong in `config.local.ini`, which git ignores.
@@ -279,5 +293,30 @@ guarantee of legal compliance. Redo the licensing review if any check below chan
    - a provenance note;
    - a `SHA256SUMS` list.
 
-   Make the directory read-only and keep a backup, because `git clean -x` removes it.
+   The directory is deliberately outside Git and is the only local copy of this
+   evidence. Upstream rolling tags move, and dated releases may be removed. Make the
+   directory read-only. Keep an **independent backup** on another device or medium,
+   and check it against `SHA256SUMS`. `make clean` does not touch the directory, but
+   `git clean -x`, or losing the workstation, would remove it.
 8. **After publishing.** Download the assets and check them against `SHA256SUMS.txt`.
+
+### Toolchain provenance policy
+
+Release notes and documentation state the provenance level of the toolchain in these
+words. They never state a higher level than the one reached.
+
+| Level | Evidence | Wording |
+|---|---|---|
+| Reproduced | The toolchain was rebuilt from the upstream commit and its runtime libraries match the ones used | "confirmed by an independent rebuild" |
+| Dated-release match | The toolchain archive is byte-identical to an asset of a dated upstream release, whose tag points to the commit | "inferred from CI evidence, not independently confirmed" |
+| Rolling only | The archive matches only a rolling tag such as `Current-build` | not sufficient for a release |
+
+Rules:
+- Install release toolchains from a dated upstream release, or match the archive to one
+  before publishing. If neither is possible, publish no binary until the provenance is
+  resolved.
+- Preserve the toolchain archive and record its SHA-256 before the release build.
+- The released executable is the hardware-validated build. Changing the toolchain means
+  a new build and new validation.
+- No release so far has reached the Reproduced level. 0.1.0 is at the Dated-release
+  match level (THIRD_PARTY.md, D-031).

@@ -224,3 +224,60 @@ Common `GetLastError` values in the log:
 | 120 | function not implemented on this Windows version |
 | 183 | already exists |
 
+
+## 6. Binary release checklist
+
+Follow this for every published `W9XRUN.EXE`. It records the evidence that the licensing
+interpretation in THIRD_PARTY.md and D-030 relies on. It is a technical procedure, not a
+guarantee of legal compliance. Redo the licensing review if any check below changes:
+- a new library;
+- a runtime DLL (`-br`);
+- modified or replaced runtime or startup code;
+- a different toolchain license text.
+
+1. **Toolchain identity.**
+   - Record the `wcc386` and `wlink` banners and the SHA-256 of the toolchain archive.
+   - Find the dated upstream release whose `ow-snapshot.tar.xz` is byte-identical to
+     that archive. Rolling tags such as `Current-build` move, so a dated release is
+     needed.
+   - Record the commit its tag points to, and the CI run that built it. State the
+     revision as inferred from CI evidence unless it was confirmed by a reproducible
+     build.
+2. **Link evidence.**
+   - Build with `option map` (the Makefile default).
+   - Check that the map's time stamp matches the executable's.
+   - Check that the map lists only `clib3r.lib`, `kernel32.lib` and `user32.lib`, and
+     that `make inspect` passes.
+3. **Embedded notices.**
+   - `strings W9XRUN.EXE` must show the W9xRunner OWPL notice and the runtime's own
+     copyright string.
+   - `W9XRUN.EXE -v` must print the notice.
+4. **Release package.** Use CRLF text files.
+   - `LICENSE.TXT` (MIT).
+   - `OWPL.TXT`: the toolchain's `license.txt`, identical apart from line endings.
+   - `NOTICE.TXT` with:
+     - the scope of the OWPL and the statement that differing terms are offered by the
+       W9xRunner author alone (§2.2(e));
+     - the runtime copyright notices quoted in THIRD_PARTY.md;
+     - the source location pinned to the commit, with its provenance qualification.
+   - `INSTALL.TXT`.
+   - When the executable is also published on its own, publish `NOTICE.TXT` and
+     `OWPL.TXT` as separate assets too.
+5. **Release notes.** Include a Licenses section with the notice, the pinned source URL
+   and its provenance qualification.
+6. **Documentation.**
+   - Update the toolchain table in THIRD_PARTY.md.
+   - Record any change of interpretation in DECISIONS.md.
+   - Avoid categorical claims of guaranteed legal compliance.
+7. **Local preservation.** Keep the following in `archive/v<version>/` (ignored by
+   Git, outside `build/`):
+   - the toolchain archive;
+   - the upstream source archive of the recorded commit;
+   - the banners;
+   - the link map, objects and executable;
+   - the published assets;
+   - a provenance note;
+   - a `SHA256SUMS` list.
+
+   Make the directory read-only and keep a backup, because `git clean -x` removes it.
+8. **After publishing.** Download the assets and check them against `SHA256SUMS.txt`.

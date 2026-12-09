@@ -1,0 +1,57 @@
+W9xRunner 0.1.0 - third-party notices
+=====================================
+
+W9xRunner's own code is Copyright (c) 2026 Thiago Silva and is licensed under
+the MIT License (LICENSE.TXT in the ZIP, or LICENSE in the source repository).
+
+This file supplements the NOTICE.TXT inside w9xrunner-0.1.0-win32.zip. It adds
+the runtime copyright notices and the pinned source revision. W9XRUN.EXE itself
+is unchanged. Its SHA-256 is
+7839499b997301411b7370d2ecf332afc4c6265e553ac2015c925ccea5f12d5b.
+
+Open Watcom C runtime library
+-----------------------------
+W9XRUN.EXE contains portions of the Open Watcom C runtime library, which are
+covered by the Sybase Open Watcom Public License version 1.0. The source code
+of these portions is available under that license from
+https://github.com/open-watcom/open-watcom-v2.
+
+Those portions are distributed under the terms of the Sybase Open Watcom Public
+License version 1.0 (OWPL.TXT), not under the MIT License. They are unmodified.
+Any provisions of W9xRunner's license that differ from the Sybase Open Watcom
+Public License are offered by the W9xRunner author alone and not by Sybase or
+any other Open Watcom contributor.
+
+W9XRUN.EXE contains the notice in the first paragraph above, and prints it
+when started with -v.
+
+Runtime copyright notices
+-------------------------
+W9XRUN.EXE contains this string from the runtime library, unchanged:
+
+  Open Watcom C/C++32 Run-Time system. Copyright (c) Open Watcom Contributors
+  2002-2026. Portions Copyright (C) Sybase, Inc. 1988-2002.
+
+The runtime source files carry notices of these forms (years vary by file):
+
+  Copyright (c) 2002-YYYY The Open Watcom Contributors. All Rights Reserved.
+  Portions Copyright (c) 1983-2002 Sybase, Inc. All Rights Reserved.
+
+Source revision
+---------------
+W9XRUN.EXE 0.1.0 was built with the Open Watcom 2.0 beta toolchain of
+2026-12-05 (upstream release 2026-12-05-Build). The source of the linked runtime
+is at:
+
+  https://github.com/open-watcom/open-watcom-v2/tree/863c45c6e5a507a5466c38fbbb7cf1171b23c5f8/bld/clib
+
+This revision is inferred from upstream CI evidence and has not been
+independently confirmed. The toolchain archive used for the build is
+byte-identical to the archive published with the upstream release
+2026-12-05-Build, whose tag points to this commit. The toolchain was not
+rebuilt from source.
+
+Windows system components
+-------------------------
+W9XRUN.EXE imports functions from KERNEL32.DLL and USER32.DLL, which are part
+of Windows. They are not included in this distribution.

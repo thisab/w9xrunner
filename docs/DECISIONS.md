@@ -467,3 +467,44 @@ The cause was two defects:
 (VALIDATION.md §4.5): H04-MAX and H10 pass. Both crashing programs ended with exit code
 0xFFFFFFFF, which was published and collected.
 
+## D-030 · 2026-12-09 · OpenWatcom runtime licensing of binary releases · approved
+
+**Decision.** The licensing review of release 0.1.0 is accepted as a reasonable
+technical interpretation, not as a definitive legal determination.
+- The statically linked OpenWatcom runtime is Covered Code under the Sybase Open Watcom
+  Public License 1.0, and `W9XRUN.EXE` is a Larger Work (OWPL §4). No runtime exception
+  is assumed. W9xRunner's own code stays MIT.
+- Binary releases carry four things:
+  - the §2.2(d) notice, embedded in the executable and in the related documentation;
+  - the full OWPL text;
+  - a `NOTICE.TXT` with the §2.2(e) statement and the runtime copyright notices;
+  - the OpenWatcom upstream source revision, pinned and stated with its provenance.
+- The runtime stays unmodified, so OWPL §2.2(b)–(c) do not apply.
+- For every binary release, the following are kept locally: the exact toolchain
+  archive with its SHA-256, the compiler and linker banners, the release link map, and
+  an upstream source archive of the inferred revision. The procedure is USAGE.md §6.
+- The 0.1.0 revision, `863c45c6e5a507a5466c38fbbb7cf1171b23c5f8`, is recorded as
+  inferred from upstream CI evidence, not independently confirmed (THIRD_PARTY.md).
+- Whether a notice printed only with `-v` is "prominent" under §2.2(d) remains
+  unresolved, and is documented as such. The validated 0.1.0 executable is not rebuilt
+  for it. A startup notice may be considered for a future release.
+- Documentation avoids categorical claims of guaranteed legal compliance.
+- The published 0.1.0 release is not changed by this decision. The proposed release
+  note amendment and the additional assets are kept in `docs/release/v0.1.0/` until the
+  maintainer decides to publish them.
+
+**Alternatives.**
+- Treating compiler output as exempt from runtime conditions. Rejected: the OWPL states
+  no such exception, and upstream discussion #382 leaves the question open.
+- Rebuilding 0.1.0 with a startup notice. Rejected: it would invalidate the
+  hardware-validated executable.
+- Referring only to the repository root or the rolling `Current-build` tag. Both move,
+  so neither identifies the source of the linked runtime.
+- Hosting a copy of the OpenWatcom source with the release. Not required for unmodified
+  Covered Code (§2.2(c) applies to Modifications). The local archive keeps the source
+  available to the maintainer.
+
+**Rationale.** The runtime object code inside the executable is Covered Code whether or
+not a compiler produced it. The measures above meet the explicit §2.2(d) and §2.2(e)
+conditions with documentation alone. They also record enough evidence to identify the
+exact runtime source later, which upstream's rolling tags would otherwise lose.

@@ -125,6 +125,10 @@ Exit status:
 The complete 32-bit exit code is always available in the summary line and in the JSON
 output.
 
+From 0.2.0 the JSON output keeps every 0.1.0 key and adds `target` and `root_id`, also
+without targets (`target` is then `null`); `status` adds a few more. Scripts that ignore
+unknown keys need no change (USAGE §2, "Output compatibility").
+
 ## Project status
 
 | Area | Planned | Implemented | Verified on hardware |

@@ -7,11 +7,15 @@
     w9xrun [global options] cleanup [--apply]
 
 Global options: --config F, --root DIR, --root-id ID, --mount-check cifs|gvfs|none,
---mount-source LIST, --store DIR, --json.
+--mount-source LIST, --store DIR, --target NAME, --json.
+
+With [target-<name>] sections in the configuration, every command needs
+--target (or W9XRUN_TARGET): there is no default target (D-032).
 """
 import argparse
 import json
 import os
+import re
 import secrets
 import stat
 import sys
@@ -49,9 +53,53 @@ def _config_candidates(explicit):
             os.path.expanduser("~/.config/w9xrunner/config.ini")], False
 
 
+TARGET_PREFIX = "target-"
+TARGET_KEYS = ("root_id", "root_dir")
+_TARGET_NAME = re.compile(r"[a-z0-9_-]{1,25}\Z")
+
+
+def parse_targets(sections, path):
+    """[target-<name>] sections (D-032) -> {name: {"root_id", "root_dir"}}.
+    Refuses unknown keys, duplicate root_id, duplicate root_dir (case-insensitive)
+    and more than one target for the share-level root."""
+    targets, ids, dirs, top = {}, {}, {}, None
+    for sec, keys in sections.items():
+        if not sec.startswith(TARGET_PREFIX):
+            continue
+        name = sec[len(TARGET_PREFIX):]
+        where = "%s: [%s]" % (path, sec)
+        if not _TARGET_NAME.match(name):
+            raise UsageError("%s: a target name has 1-25 characters from a-z 0-9 _ -" % where)
+        unknown = sorted(set(keys) - set(TARGET_KEYS))
+        if unknown:
+            raise UsageError("%s: unknown key %s (allowed: root_id, root_dir)" % (where, unknown[0]))
+        rid, rdir = keys.get("root_id"), keys.get("root_dir")
+        if not proto.valid_root_id(rid or ""):
+            raise UsageError("%s: root_id missing or invalid" % where)
+        if rdir is not None and not proto.valid_root_dir(rdir):
+            raise UsageError("%s: invalid root_dir %r (PROTOCOL 2.2: 1-8 characters from "
+                             "A-Z a-z 0-9 _ -, no device name, not jobs, running or results)"
+                             % (where, rdir))
+        if rid in ids:
+            raise UsageError("%s: same root_id as [%s]; every root has its own" % (where, ids[rid]))
+        ids[rid] = sec
+        if rdir is None:
+            if top is not None:
+                raise UsageError("%s: [%s] already addresses the share-level root (no root_dir)"
+                                 % (where, top))
+            top = sec
+        else:
+            if rdir.lower() in dirs:
+                raise UsageError("%s: same root_dir as [%s] (compared case-insensitively)"
+                                 % (where, dirs[rdir.lower()]))
+            dirs[rdir.lower()] = sec
+        targets[name] = {"root_id": rid, "root_dir": rdir}
+    return targets
+
+
 def load_config(ns):
     paths, required = _config_candidates(ns.config)
-    cfg = {}
+    cfg, sections, source = {}, {}, "configuration"
     for p in paths:
         if os.path.isfile(p):
             with open(p, "rb") as f:
@@ -60,9 +108,18 @@ def load_config(ns):
                 except proto.ProtocolError as e:
                     raise UsageError("%s: %s" % (p, e)) from e
             cfg = dict(sections.get("cli", {}))
+            source = p
             break
         if required:
             raise UsageError("configuration file %s not found" % p)
+    targets = parse_targets(sections, source)
+    if targets:
+        if "root_id" in cfg:
+            raise UsageError("%s: root_id must not be in [cli] once [target-*] sections exist; "
+                             "move it to its target section" % source)
+        if ns.root_id is not None or os.environ.get("W9XRUN_ROOT_ID"):
+            raise UsageError("--root-id and W9XRUN_ROOT_ID cannot be used with targets; "
+                             "select a target with --target")
     for key, opt, env in (("root", ns.root, "W9XRUN_ROOT"), ("root_id", ns.root_id, "W9XRUN_ROOT_ID"),
                           ("mount_check", ns.mount_check, "W9XRUN_MOUNT_CHECK"),
                           ("mount_source", ns.mount_source, "W9XRUN_MOUNT_SOURCE"),
@@ -71,16 +128,49 @@ def load_config(ns):
             cfg[key] = opt
         elif os.environ.get(env):
             cfg[key] = os.environ[env]
+    target = ns.target if ns.target is not None else (os.environ.get("W9XRUN_TARGET") or None)
+    if targets:
+        if not target:
+            raise UsageError("a target is required: --target NAME or W9XRUN_TARGET "
+                             "(configured: %s)" % ", ".join(sorted(targets)))
+        if target not in targets:
+            raise UsageError("unknown target %r (configured: %s)" % (target, ", ".join(sorted(targets))))
+        cfg.update(targets[target])
+    elif target:
+        raise UsageError("target %r selected, but no [target-*] section is configured" % target)
+    else:
+        cfg["root_dir"] = None
+    cfg["target"] = target if targets else None
     cfg.setdefault("mount_check", "cifs")
     cfg.setdefault("store", os.path.expanduser("~/.local/state/w9xrunner/results"))
     if cfg["mount_check"] not in ("cifs", "gvfs", "none"):
         raise UsageError("mount_check must be cifs, gvfs or none")
+    # D-034: the share-level root keeps the flat 0.1.0 store; a nested root's
+    # namespace is its immutable root_id, never the target alias.
+    cfg["store_base"] = os.path.abspath(os.path.expanduser(cfg["store"]))
+    cfg["store"] = cfg["store_base"]
+    if cfg["root_dir"] is not None and proto.valid_root_id(cfg.get("root_id", "")):
+        cfg["store"] = os.path.join(cfg["store_base"], "roots", cfg["root_id"])
     return cfg
+
+
+def check_store(cfg):
+    """D-034: the local store must not lie inside the share."""
+    root = cfg.get("root", "")
+    if not root or not os.path.isabs(root):
+        return
+    share = os.path.realpath(root.rstrip("/") or "/")
+    store = os.path.realpath(cfg["store_base"])
+    if store == share or store.startswith(share.rstrip("/") + "/"):
+        raise RootError("the local store %s lies inside the share %s; set store to a local "
+                        "directory" % (cfg["store_base"], root))
 
 
 def open_root(cfg):
     sources = [s for s in cfg.get("mount_source", "").split(";") if s.strip()]
-    return rootfs.open_root(cfg.get("root", ""), cfg.get("root_id", ""), cfg["mount_check"], sources)
+    check_store(cfg)
+    return rootfs.open_root(cfg.get("root", ""), cfg.get("root_id", ""), cfg["mount_check"], sources,
+                            root_dir=cfg.get("root_dir"))
 
 
 # ---------------------------------------------------------------- heartbeat
@@ -302,7 +392,8 @@ def wait(cfg, job_id, timeout, progress):
                     found = found or sd.kind(job_id) == "dir"
             missing = 0 if found else missing + 1
             if missing >= 3:
-                raise UsageError("job %s not found in jobs/, running/ or results/" % job_id)
+                raise UsageError("job %s not found in jobs/, running/ or results/ of %s"
+                                 % (job_id, root.label))
             state = watch.observe(root)
             if progress and state != reported and state in ("stale", "unreadable", "missing"):
                 sys.stderr.write("w9xrun: runner heartbeat is %s; still waiting\n" % state)
@@ -314,10 +405,11 @@ def wait(cfg, job_id, timeout, progress):
             time.sleep(POLL_S)
 
 
-def summarize(job_id, final):
+def summarize(job_id, final, cfg=None):
     with open(os.path.join(final, "result.ini"), "rb") as f:
         r = proto.parse_result(f.read(), job_id)
     info = {"job_id": job_id, "state": r["state"]}
+    info.update(target_info(cfg))
     info.update(proto.exit_code_forms(r["exit_code"]))
     info["timed_out"] = r["state"] == "timed_out"
     for k in ("error_stage", "error_code", "error_detail", "timing_source", "timer_hz",
@@ -334,8 +426,14 @@ def summarize(job_id, final):
     return info
 
 
+def target_info(cfg):
+    cfg = cfg or {}
+    return {"target": cfg.get("target"), "root_id": cfg.get("root_id")}
+
+
 def summary_line(info):
-    s = "w9xrun: %s %s" % (info["job_id"], info["state"])
+    s = "w9xrun: %s%s %s" % (info["target"] + ": " if info.get("target") else "",
+                             info["job_id"], info["state"])
     if info["exit_code"] is not None:
         s += ", exit code %d (%s)" % (info["exit_code"], info["exit_code_hex"])
     if info.get("exec_ms") is not None:
@@ -348,9 +446,13 @@ def summary_line(info):
 # ---------------------------------------------------------------- status
 
 def status(cfg, observe_s=10.0):
-    out = {"root": cfg.get("root"), "root_ok": False}
+    out = {"root": cfg.get("root"), "root_ok": False, "root_dir": cfg.get("root_dir"),
+           "store": cfg["store"]}
+    out.update(target_info(cfg))
     with open_root(cfg) as root:
         out["root_ok"] = True
+        out["operational_root"] = root.label
+        out["marker_computer"] = (root.marker or {}).get("computer")
         watch = HeartbeatWatch()
         start = time.monotonic()
         while True:
@@ -462,6 +564,7 @@ def _plan_abandoned(root, job_id, now):
 def cleanup(cfg, apply):
     store = os.path.abspath(cfg["store"])
     report = {"deleted" if apply else "would_delete": [], "kept": []}
+    report.update(target_info(cfg))
     target = report["deleted" if apply else "would_delete"]
     now = time.time()
     with open_root(cfg) as root:
@@ -521,6 +624,7 @@ def _parser():
     p.add_argument("--mount-check", choices=("cifs", "gvfs", "none"))
     p.add_argument("--mount-source")
     p.add_argument("--store")
+    p.add_argument("--target", help="target name ([target-<name>] section)")
     p.add_argument("--json", action="store_true")
     sub = p.add_subparsers(dest="command", parser_class=Parser)
     for name in ("submit", "run"):
@@ -569,7 +673,7 @@ def main(argv=None):
         if ns.command in ("submit", "run"):
             job_id = submit(cfg, ns.exe, exe_args, ns.file, ns.timeout, ns.collect)
             if ns.command == "submit":
-                _emit(as_json, {"job_id": job_id}, job_id)
+                _emit(as_json, dict(target_info(cfg), job_id=job_id), job_id)
                 return 0
             limit = ns.wait_timeout if ns.wait_timeout is not None else ns.timeout + 600
             final = wait(cfg, job_id, limit, progress=not as_json)
@@ -579,7 +683,12 @@ def main(argv=None):
         elif ns.command == "status":
             st = status(cfg)
             rn = st["runner"]
-            text = ["root: %s (valid)" % st["root"], "runner: %s" % rn["liveness"]]
+            head = "root: %s (valid)" % st["operational_root"]
+            if st["target"]:
+                head = "target: %s, %s" % (st["target"], head)
+            if st["marker_computer"]:
+                head += ", bound to computer %s" % st["marker_computer"]
+            text = [head, "runner: %s" % rn["liveness"]]
             if rn["instance"]:
                 text[-1] += " (instance %s, seq %s, state %s%s%s)" % (
                     rn["instance"], rn["seq"], rn["state"],
@@ -601,12 +710,12 @@ def main(argv=None):
             return 0
 
         if final is None:
-            _emit(as_json, {"job_id": job_id, "state": "waiting",
-                            "local_exit_status": proto.EXIT_WAIT_TIMEOUT},
+            _emit(as_json, dict(target_info(cfg), job_id=job_id, state="waiting",
+                                local_exit_status=proto.EXIT_WAIT_TIMEOUT),
                   None)
             sys.stderr.write("w9xrun: %s not finished within the local wait limit\n" % job_id)
             return proto.EXIT_WAIT_TIMEOUT
-        info = summarize(job_id, final)
+        info = summarize(job_id, final, cfg)
         if as_json:
             _emit(True, info, None)
         else:

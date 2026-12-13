@@ -9,8 +9,13 @@ import proto
 
 
 class SimRunner:
-    def __init__(self, root, execute=None, instance="5151ab1e"):
+    def __init__(self, root, execute=None, instance="5151ab1e", marker=None):
+        """marker: optional (root_id, root_dir, computer). If given, every poll
+        first checks the root marker like the runner's check_root (PROTOCOL 3,
+        proto.check_marker) and claims nothing when it fails."""
         self.root = root
+        self.marker = marker
+        self.refused = None         # last marker failure, if any
         self.execute = execute or (lambda job: {"state": "completed", "exit_code": 0})
         self.instance = instance
         self.seq = 0
@@ -83,6 +88,15 @@ class SimRunner:
 
     def poll_once(self):
         """Returns the processed job id or None."""
+        if self.marker is not None:
+            root_id, root_dir, computer = self.marker
+            try:
+                with open(self.p(".w9xrunner-root"), "rb") as f:
+                    proto.check_marker(f.read(), root_id, root_dir, computer)
+            except (OSError, proto.ProtocolError) as e:
+                self.refused = str(e)
+                return None
+            self.refused = None
         if self.need_recovery:
             self.recover()
         ids = sorted(j for j in os.listdir(self.p("jobs"))

@@ -23,12 +23,15 @@ runner/fs.c       paths, small reads, copy with CRC, listing, bounded tree delet
 runner/proc.c     timer (QPC, GetTickCount fallback), PE check, CreateProcessA
 runner/main.c     configuration, lock, log, heartbeat, recovery, claim, execution, publication
 runner/tests/test_core.c   host tests of the four portable files, plus the vector runner
+runner/tests/test_fsdiag.c fs.c failure diagnostics against a scripted Win32 stand-in
 cli/proto.py      Python twin of the portable C code
 cli/rootfs.py     mount check, marker check, dir_fd-contained operations
 cli/w9xrun.py     the commands
 w9xrun            launcher
 vectors/*.txt     shared vectors, read by both the C and the Python tests
 tests/            Python tests; simrunner.py is a test double of the runner
+tests/test_targets.py      several roots in one share (M3): routing, isolation, store
+tests/test_compat.py       0.1.0 runner logic and CLI against the M3 layout; mutation controls
 tools/inspect.py  static inspection of the executable
 ```
 
@@ -53,6 +56,9 @@ empty field. Lines starting with `#` are comments.
 | `cmdline.txt` | `ok`/`err`, expected command line, arguments… (executable `C:\W\run\T.EXE`) |
 | `ini.txt` | `ok`/`err`, sections, keys, content |
 | `job.txt` | `ok`/`err`, directory ID, content of `job.ini` |
+| `marker.txt` | `ok`/`err`, root directory name (`\-` = share-level root), computer name (`*` = not compared, `\-` = unavailable), content of the marker |
+
+`names.txt` also holds the kinds `rootdir` (PROTOCOL §2.2) and `computer` (§3).
 
 ## Points the specification leaves to the implementation
 
@@ -82,6 +88,41 @@ empty field. Lines starting with `#` are comments.
 - **The runner never allocates from the heap.** All buffers are static or on the stack.
   The OpenWatcom startup code allocates its own small heap (environment, argv).
 
+## Several roots in one share (M3, 0.2.0)
+
+- **Where the root is.** The runner keeps `share_root` (`g_base`) and the operational
+  root (`g_share`: `g_base` or `g_base\root_dir`) apart. Every share path is built from
+  `g_share`, exactly as in 0.1.0, so the queue, recovery, publication and heartbeat code
+  is unchanged.
+- **Marker.** `w9x_marker_check` (job.c) and `proto.check_marker` implement PROTOCOL §3
+  for both components and are checked against `vectors/marker.txt`. The runner passes
+  its computer name, and the CLI passes none, so the CLI checks only the syntax of
+  `computer`.
+- **Finding the root directory.** The runner lists `share_root\*` the first time the
+  root is validated, and again after any failed validation. It is not listed at every
+  poll: once the root is valid, the per-poll cost stays at one marker read and three
+  attribute checks, as in 0.1.0. An entry counts if its long name or its short alias
+  matches, ASCII case-insensitively.
+- **CLI comparison.** The CLI compares with `str.casefold`, a superset of the ASCII
+  comparison. A non-ASCII name that folds onto the root directory name, such as one
+  starting with KELVIN SIGN, therefore counts as a duplicate and makes the root unusable.
+  The CLI also requires the exact spelling. The runner does not, because 9x compares
+  names case-insensitively anyway.
+- **Same filesystem.** The CLI compares `st_dev` of the share and of the opened nested
+  root. Through GVFS every entry of the FUSE mount has the same `st_dev`, so there the
+  check catches only a local mount stacked over the name.
+- **Computer name.** `GetComputerNameA` is called once at startup into a 16-byte
+  buffer. If it fails, for example with a name longer than 15 characters, the name is
+  empty, and a marker with `computer` is refused.
+- **Store.** `load_config` resolves the store once: `<store>` for the share-level root,
+  or `<store>/roots/<root_id>` for a nested root. `wait`, `status` and `cleanup` are
+  unchanged and use that directory.
+- **What the host tests cannot show.** The Win32 part of the runner (`main.c`) is not
+  host-tested. `tests/test_compat.py` compiles the baseline 0.1.0 configuration and
+  root checks with file-system stubs, but neither 0.1.0 nor 0.2.0 Win32 code runs on
+  Linux. The runner's nested-root listing and `GetComputerNameA` are checked statically
+  only, until the hardware tests P1–P9 (ROADMAP M3).
+
 ## Measurements
 
 The values below are **measured on Linux** with OpenWatcom 2.0 beta (Dec 2026 build)
@@ -103,6 +144,24 @@ using `make runner inspect`. The rows marked otherwise are **static assessments*
 | Peak stack depth (estimate) | under 8 KiB. The deepest path is about 5 KiB of local buffers |
 | Image in memory (static assessment) | `SizeOfImage` 143,360 bytes |
 | Process working set (estimate) | under 300 KiB on top of what Windows itself needs for a console process. To be measured on hardware (M2 test 17) |
+
+### 0.2.0 build (M3)
+
+**Measured on Linux** with the same toolchain, built into `build/ow-0.2.0/` (the
+validated 0.1.0 executable in `build/ow/` was left untouched):
+
+| Item | 0.1.0 (validated, `archive/v0.1.0`) | 0.2.0 |
+|---|---|---|
+| `W9XRUN.EXE` size | 50,688 bytes | 53,248 bytes |
+| Code (`_TEXT`) | 38,776 bytes | 39,928 bytes |
+| Zero-initialized data (`_BSS`) | 78,953 bytes | 79,241 bytes |
+| Imports | `KERNEL32.DLL`: 54, `USER32.DLL`: `CharUpperA` | `KERNEL32.DLL`: 55 (adds `GetComputerNameA`), `USER32.DLL`: `CharUpperA` |
+| Instructions (static assessment) | 12,178, nothing above the 386 | 12,543, nothing above the 386 |
+| x87 (static assessment) | the runtime's `fnclex` only | the runtime's `fnclex` only |
+
+The 48,128-byte figure in the table above is from the M1 build, before the M2
+diagnostics were added. Both 0.1.0 and 0.2.0 exceed the DESIGN §9 target of 48 KiB
+(49,152 bytes). That target is not a hard limit, and the overrun is recorded here.
 
 ### Import of `USER32.DLL!CharUpperA`
 

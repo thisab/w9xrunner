@@ -375,3 +375,59 @@ final build. Since then, the only runner changes are the failure log lines and t
 - **Latency:** about 2 s per job, mostly polling (H14).
 - **Server requirement:** oplocks must be disabled on the dedicated share (D-027).
 
+
+## 8. M3 host validation: several roots in one share (2026-12-13)
+
+**Level: host simulation and static assessment only.** Nothing was deployed. No share
+was accessed, and no physical job was submitted. Several runners in one share are
+**not verified on hardware**. The physical plan is ROADMAP M3, P1–P9.
+
+| Check | Result |
+|---|---|
+| `make test` (gcc, strict C89, then the Python suite) | `test_core`: 425 checks, 0 failures; `test_fsdiag`: 24 checks, 0 failures; Python: 99 tests, OK |
+| `make sanitize` (clang, ASan and UBSan) | same counts, 0 failures |
+| `make runner inspect` on 0.2.0, built into `build/ow-0.2.0/` | no problems found; imports `KERNEL32.DLL` (55, adds `GetComputerNameA`) and `USER32.DLL!CharUpperA`; nothing above the 386; x87 only the runtime's `fnclex` |
+| `tools/inspect.py` on a copy of the archived 0.1.0 executable | no problems found (unchanged) |
+| `strace -f -e trace=%file` over the whole Python suite | no access to GVFS, `/run/user`, `/mnt`, `config.local.ini` or the default store. Outside the temporary trees and the repository, only system paths, git and Python start-up files, and gcc temporaries |
+
+What the host tests cover (`tests/test_targets.py`, `tests/test_compat.py`):
+- the single-root configuration behaves as 0.1.0, even with nested roots present;
+- three simulated runners on three roots in parallel: every job reaches the runner of
+  its own target, and the stores stay separate;
+- recovery after a crash, and `cleanup`, stay inside one root while a job runs in
+  another, and sibling roots are byte-identical before and after a full lifecycle;
+- refusals:
+  - a missing or unknown target;
+  - `root_id` outside the target sections;
+  - duplicate `root_id` or `root_dir` values, also differing only in case;
+  - invalid names and traversal;
+  - links, also with the `lstat` check bypassed;
+  - a directory on another filesystem;
+  - a marker copied with its tree, or between kinds of root;
+  - case-insensitive duplicates on the share, including a non-ASCII folding;
+  - an invalid `computer` value;
+- computer binding, through the simulated runner;
+- the 0.1.0 runner's configuration and root checks, compiled from the baseline commit:
+  given the new configuration, it ignores `root_dir` and refuses the share-level
+  marker because of the `root_id`;
+- the 0.1.0 CLI: it refuses the target configuration, and its mount checks refuse
+  nested paths;
+- store migration from the single-root configuration, target renaming, and
+  reprovisioning.
+
+**Negative controls.** Each critical isolation test has a control that removes the
+safeguard and shows that the failure then happens or is detected:
+- link following without `lstat` and `O_NOFOLLOW`;
+- duplicates without the top-level lookup;
+- a copied marker without the `root_dir` check;
+- a misrouted runner;
+- recovery by a second runner on the same root;
+- a change to a sibling root;
+- a reused `root_id` with the 0.1.0 runner logic;
+- the computer binding without the comparison;
+- seven mutations of the portable C code and four of the Python validators, each
+  caught by the shared vectors.
+
+Not covered on the host: the Win32 code of `main.c`, meaning the nested path and
+top-level listing through the 9x redirector, and `GetComputerNameA` on Windows 95/98.
+These need P2, P5 and P6.

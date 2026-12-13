@@ -1,9 +1,11 @@
 """Root, mount and marker checks, and operations contained in the root.
 
-SECURITY.md 3.1-3.2: the root must resolve to itself (no symbolic links), be
-the expected mount (cifs or gvfs) and hold a valid marker. Inside the root,
-every operation is relative to an open directory descriptor, with O_NOFOLLOW,
-on validated single path components.
+SECURITY.md 3.1-3.2: the share must resolve to itself (no symbolic links), be
+the expected mount (cifs or gvfs), and the operational root must hold a valid
+marker. A nested root (PROTOCOL 2.2) is one validated component opened from
+the share's directory descriptor. Inside the root, every operation is
+relative to an open directory descriptor, with O_NOFOLLOW, on validated
+single path components.
 """
 import errno
 import os
@@ -127,6 +129,7 @@ class Dir:
     def __init__(self, fd, label):
         self.fd = fd
         self.label = label
+        self.marker = None      # the [w9xrunner-root] section, set by open_root
 
     def close(self):
         if self.fd is not None:
@@ -244,8 +247,10 @@ def crc_of(chunks):
 # ---------------------------------------------------------------- root
 
 def open_root(root, root_id, mount_check="cifs", mount_source=(), mountinfo_text=None,
-              uid=None):
-    """Validates root (SECURITY 3.1-3.2) and returns an open Dir."""
+              uid=None, root_dir=None):
+    """Validates the share root and the operational root (SECURITY 3.1-3.2) and
+    returns an open Dir of the operational root: the share itself, or the nested
+    root root_dir directly inside it (PROTOCOL 2.2)."""
     if not root or not os.path.isabs(root):
         raise RootError("root must be an absolute path (set root in the configuration)")
     if not proto.valid_root_id(root_id or ""):
@@ -259,27 +264,69 @@ def open_root(root, root_id, mount_check="cifs", mount_source=(), mountinfo_text
         fd = os.open(root, _O_DIR)
     except OSError as e:
         raise RootError("cannot open %s: %s" % (root, e.strerror)) from e
-    d = Dir(fd, root)
+    share = Dir(fd, root)
+    d = None
     try:
-        check_marker(d, root_id)
+        d = share if root_dir is None else open_nested(share, root_dir)
+        d.marker = check_marker(d, root_id, root_dir)
         for sub in SUBDIRS:
             if d.kind(sub) != "dir":
-                raise RootError("%s/%s missing (provision it by hand, docs/SETUP.md)" % (root, sub))
+                raise RootError("%s/%s missing (provision it by hand, docs/SETUP.md)" % (d.label, sub))
+    except BaseException:
+        if d is not None and d is not share:
+            d.close()
+        share.close()
+        raise
+    if d is not share:
+        share.close()           # siblings of a nested root stay out of reach
+    return d
+
+
+def open_nested(share, root_dir):
+    """PROTOCOL 2.2, SECURITY 3.2: exactly one entry of the share's top level
+    named root_dir (case-insensitive), spelled exactly so, a real directory
+    on the share's own filesystem, opened without following links."""
+    if not proto.valid_root_dir(root_dir):
+        raise RootError("invalid root_dir %r (PROTOCOL 2.2: 1-8 characters from A-Z a-z 0-9 _ -, "
+                        "no device name, not jobs, running or results)" % (root_dir,))
+    find_root_dir(share, root_dir)
+    if share.kind(root_dir) != "dir":
+        raise RootError("%s/%s is not a directory (symbolic links are refused)" % (share.label, root_dir))
+    d = share.sub(root_dir)
+    try:
+        if os.fstat(d.fd).st_dev != os.fstat(share.fd).st_dev:
+            raise RootError("%s is on another filesystem than the share" % d.label)
     except BaseException:
         d.close()
         raise
     return d
 
 
-def check_marker(d, root_id):
+def find_root_dir(share, root_dir):
+    """The share's top level must hold root_dir exactly once, compared
+    case-insensitively (casefold, a superset of the 9x ASCII comparison), and
+    spelled exactly as configured. Names only: nothing else is opened."""
+    want = root_dir.casefold()
+    found = sorted(n for n in share.listdir() if n.casefold() == want)
+    if not found:
+        raise RootError("%s/%s missing (provision it by hand, docs/SETUP.md)" % (share.label, root_dir))
+    if len(found) > 1:
+        raise RootError("%s holds %s more than once, compared case-insensitively: %s"
+                        % (share.label, root_dir, ", ".join(found)))
+    if found[0] != root_dir:
+        raise RootError("%s/%s is spelled %s on the share; root_dir must match it exactly"
+                        % (share.label, root_dir, found[0]))
+
+
+def check_marker(d, root_id, root_dir=None):
+    """PROTOCOL 3 (proto.check_marker); returns the marker section."""
     if d.kind(MARKER) != "file":
         raise RootError("%s/%s missing: not a W9xRunner root" % (d.label, MARKER))
     try:
-        s = proto.single_section(proto.parse_ini(d.read(MARKER, proto.INI_MAX_FILE)),
-                                 "w9xrunner-root")
-    except (proto.ProtocolError, RootError) as e:
+        data = d.read(MARKER, proto.INI_MAX_FILE)
+    except RootError as e:
         raise RootError("invalid root marker: %s" % e) from e
-    if s.get("format") != "1":
-        raise RootError("root marker has an unknown format")
-    if s.get("root_id") != root_id:
-        raise RootError("root marker root_id does not match the configuration")
+    try:
+        return proto.check_marker(data, root_id, root_dir or "")
+    except proto.ProtocolError as e:
+        raise RootError(str(e)) from e

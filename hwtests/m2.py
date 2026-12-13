@@ -2,7 +2,10 @@
 """M2 hardware verification driver (docs/VALIDATION.md).
 
     python3 hwtests/m2.py --setup-confirmed [--only H01,H03] [--list]
-                          [--sw-test PATH] [--sw-reference PATH]
+                          [--target NAME] [--sw-test PATH] [--sw-reference PATH]
+
+With several roots in one share (M3), --target selects the operational root
+and is passed to every w9xrun call; every record carries it.
 
 Runs the hardware tests against the real runner, **only through the w9xrun
 CLI** (status, run, submit, wait). It never reads, lists or writes the share
@@ -30,6 +33,7 @@ REPO = os.path.dirname(HERE)
 HW = os.path.join(REPO, "build", "hw")
 W9XRUN = os.path.join(REPO, "w9xrun")
 ALLOWED = ("status", "run", "submit", "wait")
+TARGET = None           # --target NAME, passed to every w9xrun call (M3)
 SW_TEST_SHA256 = "d64b46ee72ac6a91e079393a1a4daadc32e1290106d7482cf4ca12aa72e68a69"
 SW_TEST_RESULT = "RESULT: 30168 passed, 0 failed"     # SplitWeb BENCHMARKS, 2026-12-05
 
@@ -42,7 +46,7 @@ class Log:
         self.summary = []
 
     def record(self, test, verdict, observed, expected=None, note=None):
-        rec = {"level": "hardware", "test": test, "verdict": verdict,
+        rec = {"level": "hardware", "test": test, "verdict": verdict, "target": TARGET,
                "time_utc": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
                "expected": expected, "observed": observed, "note": note}
         with open(self.path, "a", encoding="utf-8") as f:
@@ -55,7 +59,8 @@ def cli(*argv, timeout=None):
     """Runs ./w9xrun --json ARGV. Returns (status, json or None, wall seconds)."""
     assert argv[0] in ALLOWED, "m2.py uses only " + ", ".join(ALLOWED)
     t0 = time.monotonic()
-    p = subprocess.run([sys.executable, W9XRUN, "--json"] + list(argv), capture_output=True,
+    head = ["--json"] + (["--target", TARGET] if TARGET else [])
+    p = subprocess.run([sys.executable, W9XRUN] + head + list(argv), capture_output=True,
                        text=True, timeout=timeout)
     wall = time.monotonic() - t0
     try:
@@ -498,9 +503,12 @@ def main():
     p.add_argument("--only", help="comma-separated test ids")
     p.add_argument("--list", action="store_true")
     p.add_argument("--local-root", default="C:\\W9XRUNNER")
+    p.add_argument("--target", help="w9xrun target ([target-<name>] section), for several roots")
     p.add_argument("--sw-test", help="SplitWeb's SW_TEST.EXE (read only)")
     p.add_argument("--sw-reference", help="Linux build of sw_test, for the output comparison")
     a = p.parse_args()
+    global TARGET
+    TARGET = a.target
     if a.list:
         for tid, fn in AUTOMATED:
             print(tid, fn.__name__, "(optional)" if tid in OPTIONAL else "")
@@ -510,7 +518,7 @@ def main():
                  "and the runner is deployed (docs/VALIDATION.md)")
     only = set(a.only.split(",")) if a.only else None
     log = Log()
-    print("recording to", log.path)
+    print("recording to", log.path, "(target %s)" % TARGET if TARGET else "")
     for tid, fn in AUTOMATED:
         if only and tid not in only:
             continue

@@ -139,7 +139,9 @@ What is **not** protected:
   outside the target sections. Duplicate `root_id` values, duplicate `root_dir` values
   (case-insensitive) and unknown keys in a target section are refused. The local store
   of a nested root is `<store>/roots/<root_id>/` (D-034), and a store inside the share
-  is refused.
+  is refused. A result already in the store is reused only when its `result.ini`
+  matches the share's byte for byte (D-035), so a store override that mixes roots
+  cannot return another root's result for a colliding job ID.
 
 ### 3.3 Runner (Windows)
 

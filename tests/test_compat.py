@@ -11,11 +11,13 @@
 Skipped when git, the baseline commit or gcc is unavailable. Everything runs in
 temporary directories.
 """
+import json
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import unittest
 
 import helpers
@@ -262,6 +264,124 @@ class LegacyCli(unittest.TestCase):
         rc, out, err = self.old_cli(cfg, "cleanup", "--apply")
         self.assertEqual(rc, 0, err)
         self.assertEqual(helpers.snapshot(os.path.join(self.share, "PC2")), nested)
+
+    # ------------------------------------------------ output compatibility
+    def new_cli(self, config, *argv):
+        cfg = os.path.join(self.base, "config.ini")
+        with open(cfg, "wb") as f:
+            f.write(config)
+        p = subprocess.run([sys.executable, "-E", "-s", os.path.join(REPO, "cli", "w9xrun.py"),
+                            "--config", cfg] + list(argv), capture_output=True, text=True,
+                           env=self.env, timeout=60)
+        return p.returncode, p.stdout, p.stderr
+
+    # Keys 0.2.0 adds to the JSON of a legacy configuration (USAGE "Targets").
+    ADDED = {"target", "root_id"}
+    ADDED_STATUS = ADDED | {"root_dir", "store", "operational_root", "marker_computer"}
+
+    def both(self, cfg, *argv):
+        """Runs argv with the 0.1.0 and the 0.2.0 CLI; returns both results."""
+        return self.old_cli(cfg, *argv), self.new_cli(cfg, *argv)
+
+    def assert_compatible(self, old, new, added, ids=()):
+        """Every 0.1.0 key is kept with the same value (job ids normalized);
+        the 0.2.0 output adds exactly `added`, with legacy values."""
+        def norm(v):
+            v = json.dumps(v, sort_keys=True)
+            for job_id in ids:              # the two CLIs ran different jobs
+                v = v.replace(job_id, "<job>")
+            return json.loads(v)
+        self.assertLessEqual(set(old), set(new))
+        self.assertEqual(set(new) - set(old), added)
+        self.assertEqual(norm({k: new[k] for k in old}), norm(old))
+        if "target" in added:
+            self.assertIsNone(new["target"])
+            self.assertEqual(new["root_id"], RID1)
+
+    def test_legacy_output_compatible(self):
+        """0.1.0 and 0.2.0 CLI, legacy configuration, the same share-level root
+        and store: JSON and text output of every command."""
+        from simrunner import SimRunner
+        cfg = proto.format_ini("cli", [("root", self.share + "/"), ("root_id", RID1),
+                                       ("mount_check", "none"), ("store", self.store)])
+        exe = os.path.join(self.base, "T.EXE")
+        with open(exe, "wb") as f:
+            f.write(b"MZ")
+        sim = SimRunner(self.share, lambda job: {"state": "completed", "exit_code": 3,
+                                                  "stdout": b"out", "files": {"r.log": b"x"}})
+        sim.need_recovery = False
+        sim.heartbeat()
+        ids = []
+        # submit, then wait for a result
+        (ro, oo, eo), (rn, on, en) = self.both(cfg, "--json", "submit", "--collect", "*.log", exe)
+        self.assertEqual((ro, rn), (0, 0), eo + en)
+        old_sub, new_sub = json.loads(oo), json.loads(on)
+        ids += [old_sub["job_id"], new_sub["job_id"]]
+        self.assert_compatible(old_sub, new_sub, self.ADDED, ids)
+        sim.poll_once()
+        sim.poll_once()
+        outs = [self.old_cli(cfg, "--json", "wait", ids[0], "--timeout", "5"),
+                self.new_cli(cfg, "--json", "wait", ids[1], "--timeout", "5")]
+        self.assertEqual([o[0] for o in outs], [3, 3], outs)
+        self.assert_compatible(json.loads(outs[0][1]), json.loads(outs[1][1]), self.ADDED, ids)
+        # text summary of wait: identical but for the job id
+        outs = [self.old_cli(cfg, "wait", ids[0]), self.new_cli(cfg, "wait", ids[1])]
+        self.assertEqual(outs[0][2].replace(ids[0], "<id>"), outs[1][2].replace(ids[1], "<id>"))
+        self.assertIn("exit code 3", outs[1][2])
+        # wait timeout: a queued job, no runner polling
+        for cli in (self.old_cli, self.new_cli):
+            ids.append(cli(cfg, "submit", exe)[1].strip())
+        outs = [self.old_cli(cfg, "--json", "wait", ids[2], "--timeout", "0.2"),
+                self.new_cli(cfg, "--json", "wait", ids[3], "--timeout", "0.2")]
+        self.assertEqual([o[0] for o in outs], [proto.EXIT_WAIT_TIMEOUT] * 2, outs)
+        self.assert_compatible(json.loads(outs[0][1]), json.loads(outs[1][1]), self.ADDED, ids)
+        # status: JSON and text, with a live heartbeat (heartbeats only: the
+        # queued jobs stay queued)
+        beating = threading.Event()
+
+        def beat():
+            while not beating.wait(0.05):
+                sim.heartbeat()
+        t = threading.Thread(target=beat, daemon=True)
+        t.start()
+        self.addCleanup(t.join, 5)
+        self.addCleanup(beating.set)
+        (ro, oo, eo), (rn, on, en) = self.both(cfg, "--json", "status")
+        self.assertEqual((ro, rn), (0, 0), eo + en)
+        old_st, new_st = json.loads(oo), json.loads(on)
+        for st in (old_st, new_st):
+            st["runner"]["seq"] = None          # the heartbeat may advance in between
+        self.assert_compatible(old_st, new_st, self.ADDED_STATUS, ids)
+        self.assertEqual((new_st["root_dir"], new_st["marker_computer"]), (None, None))
+        self.assertEqual(new_st["store"], self.store)
+        self.assertEqual(new_st["runner"]["liveness"], "alive")
+        self.assertEqual(sorted(new_st["entries"]["pending"]), sorted("jobs/" + j for j in ids[2:]))
+        (ro, oo, _), (rn, on, _) = self.both(cfg, "status")
+        beating.set()
+        strip_seq = lambda t: [l.split(", seq")[0] for l in t.splitlines()]
+        self.assertEqual(strip_seq(oo), strip_seq(on))
+        self.assertTrue(oo.startswith("root: %s/ (valid)" % self.share), oo)
+        # cleanup: dry run, JSON and text
+        (ro, oo, _), (rn, on, _) = self.both(cfg, "--json", "cleanup")
+        self.assert_compatible(json.loads(oo), json.loads(on), self.ADDED, ids)
+        (ro, oo, _), (rn, on, _) = self.both(cfg, "cleanup")
+        self.assertEqual(oo, on)
+        # errors: same status, same JSON keys, no target keys
+        bad = cfg.replace(RID1.encode(), RID2.encode())
+        (ro, oo, eo), (rn, on, en) = self.both(bad, "--json", "status")
+        self.assertEqual((ro, json.loads(oo)), (rn, json.loads(on)))
+        self.assertEqual(eo, en)
+
+    def test_control_comparison_detects_a_changed_key(self):
+        with self.assertRaises(AssertionError):
+            self.assert_compatible({"job_id": "a", "state": "completed"},
+                                   {"job_id": "a", "state": "done", "target": None,
+                                    "root_id": RID1}, self.ADDED)
+        with self.assertRaises(AssertionError):
+            self.assert_compatible({"job_id": "a"}, {"target": None, "root_id": RID1}, self.ADDED)
+        with self.assertRaises(AssertionError):
+            self.assert_compatible({"job_id": "a"}, {"job_id": "a", "target": None,
+                                                     "root_id": RID1, "extra": 1}, self.ADDED)
 
 
 @unittest.skipUnless(shutil.which("gcc"), "needs gcc")

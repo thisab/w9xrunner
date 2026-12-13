@@ -110,7 +110,18 @@ Rules:
   - its marker carries the same `root_dir` and `root_id`.
 - `status` shows the target, the operational root and any computer binding in the
   marker. In target mode, the summary line of `run` and `wait` starts with the target
-  name, and the JSON output of every command carries `target` and `root_id`.
+  name.
+- Output compatibility. The text output of a configuration without targets is that
+  of 0.1.0, except that `status` appends `, bound to computer NAME` when the marker
+  has a `computer` key. The JSON output keeps every 0.1.0 key and value, and adds keys
+  in both modes:
+  - every successful command (`submit`, `run`, `wait`, including the wait-timeout
+    object, `status`, `cleanup`): `target` (`null` without targets) and `root_id`;
+  - `status` also: `root_dir` (`null` for the share-level root), `store`,
+    `operational_root` and `marker_computer` (`null` without a binding).
+
+  Error objects (`error`, `local_exit_status`) are unchanged. A consumer that ignores
+  unknown keys needs no change. One that rejects unknown keys does.
 
 ### Commands
 
@@ -173,6 +184,11 @@ Each `<job_id>/` directory holds:
 
 Collection is done in a hidden temporary directory, which is renamed only when complete.
 `cleanup` compares the share against `collected.ok` and the local files.
+
+`store`, `--store` and `W9XRUN_STORE` set one base for every target. Pointing an
+override at a namespace directory (`<store>/roots/<root_id>`) mixes roots, so do not.
+If a job ID then collides, `wait` refuses to reuse the stored copy, because its
+`result.ini` differs from the share's, and returns no result (D-035).
 
 ## 3. Windows runner
 

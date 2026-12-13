@@ -115,8 +115,13 @@ empty field. Lines starting with `#` are comments.
   buffer. If it fails, for example with a name longer than 15 characters, the name is
   empty, and a marker with `computer` is refused.
 - **Store.** `load_config` resolves the store once: `<store>` for the share-level root,
-  or `<store>/roots/<root_id>` for a nested root. `wait`, `status` and `cleanup` are
-  unchanged and use that directory.
+  or `<store>/roots/<root_id>` for a nested root. `wait`, `status` and `cleanup` use
+  that directory. Before reusing an existing copy, `collect` calls `check_collected`,
+  which compares the stored `result.ini` with the share's (D-035).
+- **Output.** `target_info` adds `target` and `root_id` to every JSON object except
+  errors, in both modes. Without targets, the text output is that of 0.1.0, and
+  `status` prints the configured `root` as 0.1.0 did. `tests/test_compat.py` compares
+  the two CLIs command by command on one root.
 - **What the host tests cannot show.** The Win32 part of the runner (`main.c`) is not
   host-tested. `tests/test_compat.py` compiles the baseline 0.1.0 configuration and
   root checks with file-system stubs, but neither 0.1.0 nor 0.2.0 Win32 code runs on

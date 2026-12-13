@@ -641,6 +641,55 @@ class Store(MultiRootCase):
         st, out, _ = self.cli("--target", "pc2", "--json", "cleanup", "--apply")
         self.assertEqual(json.loads(out)["deleted"], [])
 
+    # D-035: a store override that points into another root's namespace.
+    def colliding_job(self):
+        """pc2's job collected into its namespace, and a pc1 result with the
+        same job id (a job-id collision, forced)."""
+        j2, info2 = self.collect("pc2", self.sp("PC2"))
+        sim1 = SimRunner(self.share, ok_exec, INST["pc1"])
+        sim1.publish(j2, {"state": "completed", "exit_code": 7}, b"pc1 output")
+        return j2, info2
+
+    def test_store_override_into_other_namespace_refused(self):
+        j2, _ = self.colliding_job()
+        ns2 = os.path.join(self.store, "roots", RID2)
+        before = snapshot(ns2)
+        st, out, err = self.cli("--target", "pc1", "--store", ns2, "--json", "wait", j2, "--timeout", "5")
+        self.assertEqual(st, helpers.w9xrun.LOCAL_ERROR, err)
+        self.assertIn("holds a different result for job " + j2, err)
+        self.assertEqual(snapshot(ns2), before)
+        # the right store still works for both targets
+        st, info, err = self.wait_json("pc2", j2)
+        self.assertEqual((st, str(info["runner_instance"])), (0, INST["pc2"]), err)
+        st, info, err = self.wait_json("pc1", j2)
+        self.assertEqual((st, info["exit_code"], str(info["runner_instance"])), (7, 7, INST["pc1"]), err)
+        self.assertEqual(info["store"], os.path.join(self.store, j2))
+
+    def test_control_without_store_check_returns_other_roots_result(self):
+        j2, _ = self.colliding_job()
+        ns2 = os.path.join(self.store, "roots", RID2)
+        with mock.patch.object(helpers.w9xrun, "check_collected", lambda *a: None):
+            st, out, err = self.cli("--target", "pc1", "--store", ns2, "--json", "wait", j2, "--timeout", "5")
+        info = json.loads(out)
+        # pc1's job (exit code 7) would be reported with pc2's result
+        self.assertEqual((st, info["exit_code"], str(info["runner_instance"])), (0, 0, INST["pc2"]))
+
+    def test_store_copy_reused_when_identical(self):
+        j2, info = self.collect("pc2", self.sp("PC2"))
+        ns2 = os.path.join(self.store, "roots", RID2)
+        before = snapshot(ns2)
+        st, again, err = self.wait_json("pc2", j2)
+        self.assertEqual(st, 0, err)
+        self.assertEqual(again, info)
+        self.assertEqual(snapshot(ns2), before)
+
+    def test_incomplete_store_copy_refused(self):
+        j2, _ = self.collect("pc2", self.sp("PC2"))
+        os.unlink(os.path.join(self.store, "roots", RID2, j2, "result.ini"))
+        st, _, err = self.wait_json("pc2", j2)
+        self.assertEqual(st, helpers.w9xrun.LOCAL_ERROR)
+        self.assertIn("incomplete", err)
+
 
 if __name__ == "__main__":
     unittest.main()

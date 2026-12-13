@@ -384,7 +384,7 @@ was accessed, and no physical job was submitted. Several runners in one share ar
 
 | Check | Result |
 |---|---|
-| `make test` (gcc, strict C89, then the Python suite) | `test_core`: 425 checks, 0 failures; `test_fsdiag`: 24 checks, 0 failures; Python: 99 tests, OK |
+| `make test` (gcc, strict C89, then the Python suite) | `test_core`: 425 checks, 0 failures; `test_fsdiag`: 24 checks, 0 failures; Python: 105 tests, OK (99 at 63c4d13; 6 added by the compatibility check below) |
 | `make sanitize` (clang, ASan and UBSan) | same counts, 0 failures |
 | `make runner inspect` on 0.2.0, built into `build/ow-0.2.0/` | no problems found; imports `KERNEL32.DLL` (55, adds `GetComputerNameA`) and `USER32.DLL!CharUpperA`; nothing above the 386; x87 only the runtime's `fnclex` |
 | `tools/inspect.py` on a copy of the archived 0.1.0 executable | no problems found (unchanged) |
@@ -413,7 +413,14 @@ What the host tests cover (`tests/test_targets.py`, `tests/test_compat.py`):
 - the 0.1.0 CLI: it refuses the target configuration, and its mount checks refuse
   nested paths;
 - store migration from the single-root configuration, target renaming, and
-  reprovisioning.
+  reprovisioning;
+- output compatibility: the 0.1.0 CLI and the 0.2.0 CLI run the same commands with
+  one legacy configuration on one root (`submit`, `wait` with a result and with a
+  timeout, `status`, `cleanup`, and an error). Every 0.1.0 JSON key keeps its value. The
+  added keys are exactly those listed in USAGE "Targets". The text output is identical
+  apart from job IDs and the heartbeat sequence number;
+- a store override that points into another root's namespace, with a forced job-ID
+  collision: `wait` refuses the stored copy and changes nothing (D-035).
 
 **Negative controls.** Each critical isolation test has a control that removes the
 safeguard and shows that the failure then happens or is detected:
@@ -425,6 +432,8 @@ safeguard and shows that the failure then happens or is detected:
 - a change to a sibling root;
 - a reused `root_id` with the 0.1.0 runner logic;
 - the computer binding without the comparison;
+- the store check removed: `wait` then reports another root's result (D-035);
+- the output comparison itself, fed a changed, a missing and an extra key;
 - seven mutations of the portable C code and four of the Python validators, each
   caught by the shared vectors.
 

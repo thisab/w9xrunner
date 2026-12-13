@@ -302,11 +302,31 @@ def _verify(label, data, expected):
         raise RootError("%s: size or crc32 does not match result.ini" % label)
 
 
+def check_collected(root, final, job_id):
+    """D-035: an existing store copy is used only if its result.ini is the
+    share's, byte for byte. A copy from another root (a store override that
+    points into another namespace, and the same job id) is refused, never
+    returned as this job's result."""
+    with root.sub("results") as results, results.sub(job_id) as rd:
+        shared = rd.read("result.ini", proto.INI_MAX_FILE)
+    path = os.path.join(final, "result.ini")
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+        with os.fdopen(fd, "rb") as f:
+            local = f.read(proto.INI_MAX_FILE + 1)
+    except OSError as e:
+        raise RootError("%s: %s; the store copy of %s is incomplete" % (path, e.strerror, job_id)) from e
+    if local != shared:
+        raise RootError("%s holds a different result for job %s than %s (another root's job "
+                        "with the same id?); check the store setting" % (final, job_id, root.label))
+
+
 def collect(cfg, root, job_id):
     """Copies results/<id> to <store>/<id> after verification (DESIGN 8)."""
     store = _store_dir(cfg)
     final = os.path.join(store, job_id)
     if os.path.isfile(os.path.join(final, "collected.ok")):
+        check_collected(root, final, job_id)
         return final
     tmp = os.path.join(store, ".%s.tmp-%s" % (job_id, secrets.token_hex(4)))
     os.mkdir(tmp)
@@ -683,7 +703,8 @@ def main(argv=None):
         elif ns.command == "status":
             st = status(cfg)
             rn = st["runner"]
-            head = "root: %s (valid)" % st["operational_root"]
+            # 0.1.0 printed the configured root; a nested root prints the opened one
+            head = "root: %s (valid)" % (st["root"] if st["root_dir"] is None else st["operational_root"])
             if st["target"]:
                 head = "target: %s, %s" % (st["target"], head)
             if st["marker_computer"]:

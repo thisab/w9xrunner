@@ -625,7 +625,7 @@ any user of the machine can change it. It is not authentication and not a machin
 identity. Whether `GetComputerNameA` returns the configured name on Windows 95/98 is to
 be verified on the hardware.
 
-## D-034 · 2026-12-13 · Local result store namespaced by `root_id` · proposed
+## D-034 · 2026-12-13 · Local result store namespaced by `root_id` · approved
 
 **Decision.**
 - The share-level root keeps the flat 0.1.0 store layout, `<store>/<job_id>/`, whether it
@@ -647,3 +647,32 @@ configured targets. Directories in one store are therefore disjoint by construct
 flat entries of the share-level root, and the flat-layout code never touches them.
 Renaming a target alias keeps its results reachable. Reprovisioning a root with a new
 `root_id` starts a new namespace, and the old local results stay where they are.
+
+## D-035 · 2026-12-13 · An existing store copy must match the share's result · proposed
+
+**Decision.** Before `wait` (or `run`) reuses a result already in the local store, the CLI
+compares the stored `result.ini` with the share's, byte for byte. It reuses the copy only
+when they match. Otherwise it stops with a local error (status 105), naming the store
+directory, and changes nothing in the store or on the share. A missing stored
+`result.ini` is refused the same way. The check applies with and without targets.
+
+**Alternatives.**
+- No check (0.1.0 behaviour). The store directory is chosen by job ID alone. A store
+  override that points into another root's namespace (for example `--target pc1 --store
+  <store>/roots/<root_id of pc2>`), or two roots sharing one flat store, would then return
+  another root's result for a colliding job ID.
+- A binding file in each store namespace that names its `root_id`. It would also detect
+  mixing without a collision, but it adds a new local file format and changes the store
+  layout that D-034 fixed.
+- A `store=` key per target. Rejected in D-034.
+
+**Rationale.** With one store base, D-034 makes the namespaces disjoint by construction.
+Only an explicit override can mix them. Even then a wrong result needs two jobs with the
+same ID: the same UTC second and the same 32 random bits. The check makes that case
+fail instead of returning the wrong result, at the cost of one small read from the share,
+and only when a stored copy already exists. `result.ini` names the job and the runner
+instance, so two different jobs do not produce identical files. `cleanup` already
+compares every file and keeps a mismatching result. `status` still classifies a result
+as `collected` from the presence of `collected.ok` alone; it is informative and deletes
+nothing.
+

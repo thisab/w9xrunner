@@ -220,6 +220,39 @@ long w9x_format_result(const w9x_result *r, char *out, unsigned long cap)
     return b.overflow ? -1 : (long)b.len;
 }
 
+#define MK "w9xrunner-root"
+
+int w9x_marker_check(w9x_ini *d, const char *data, unsigned long len,
+                     const char *root_id, const char *root_dir,
+                     const char *computer, const char **err)
+{
+    const char *v;
+    if (w9x_ini_parse(d, data, len) != 0 || d->nsec != 1 ||
+        strcmp(d->first_section, MK) != 0 ||
+        (v = w9x_ini_get(d, MK, "format")) == NULL || strcmp(v, "1") != 0)
+        FAIL("root marker invalid");
+    v = w9x_ini_get(d, MK, "root_id");
+    if (v == NULL || strcmp(v, root_id) != 0)
+        FAIL("root marker has a different root_id");
+    v = w9x_ini_get(d, MK, "root_dir");
+    if (root_dir[0] == '\0') {
+        if (v != NULL)
+            FAIL("root marker belongs to a nested root (it has root_dir)");
+    } else if (v == NULL || !w9x_valid_root_dir(v) || !w9x_eq_ci(v, root_dir)) {
+        FAIL("root marker root_dir does not name this root directory");
+    }
+    v = w9x_ini_get(d, MK, "computer");
+    if (v != NULL) {
+        if (!w9x_valid_computer_name(v))
+            FAIL("root marker has an invalid computer name");
+        if (computer != NULL && computer[0] == '\0')
+            FAIL("root marker is bound to a computer; this computer's name is unavailable");
+        if (computer != NULL && !w9x_eq_ci(v, computer))
+            FAIL("root marker is bound to another computer");
+    }
+    return 0;
+}
+
 void w9x_format_heartbeat(char *out, const char *instance, unsigned long seq,
                           const char *state, const char *job_id,
                           unsigned long max_exe_path, const char *local_time,

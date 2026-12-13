@@ -8,7 +8,7 @@ import time
 import zlib
 
 PROTOCOL = "1.0"
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 
 INI_MAX_FILE = 8192
 INI_MAX_LINE = 512
@@ -34,6 +34,10 @@ class ProtocolError(Exception):
 
 
 class VersionError(ProtocolError):
+    pass
+
+
+class MarkerError(ProtocolError):
     pass
 
 
@@ -165,6 +169,55 @@ def valid_file_name(s):
 
 def valid_pattern(s):
     return isinstance(s, str) and bool(_PATTERN.match(s)) and _dots_ok(s)
+
+
+_ROOT_DIR = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,7}\Z")
+_PROTOCOL_DIRS = {"jobs", "running", "results"}
+_COMPUTER = re.compile(r"[A-Za-z0-9!@#$%^&()_'{}.~-]{1,15}\Z")
+
+
+def valid_root_dir(s):
+    """PROTOCOL 2.2: nested root directory name (mirrors w9x_valid_root_dir)."""
+    return (isinstance(s, str) and bool(_ROOT_DIR.match(s))
+            and s.lower() not in _RESERVED and s.lower() not in _PROTOCOL_DIRS)
+
+
+def valid_computer_name(s):
+    """PROTOCOL 3: marker computer= value (mirrors w9x_valid_computer_name)."""
+    return isinstance(s, str) and bool(_COMPUTER.match(s))
+
+
+MARKER_SECTION = "w9xrunner-root"
+
+
+def check_marker(data, root_id, root_dir="", computer=None):
+    """PROTOCOL 3, mirrors w9x_marker_check. root_dir "" is the share-level root;
+    computer None checks only the syntax of computer= (the CLI). Returns the
+    marker section; raises MarkerError."""
+    try:
+        s = single_section(parse_ini(data), MARKER_SECTION)
+    except ProtocolError as e:
+        raise MarkerError("invalid root marker: %s" % e) from e
+    if s.get("format") != "1":
+        raise MarkerError("root marker has an unknown format")
+    if s.get("root_id") != root_id:
+        raise MarkerError("root marker root_id does not match the configuration")
+    v = s.get("root_dir")
+    if not root_dir:
+        if v is not None:
+            raise MarkerError("root marker belongs to a nested root (it has root_dir=%s)" % v)
+    elif v is None or not valid_root_dir(v) or v.lower() != root_dir.lower():
+        raise MarkerError("root marker root_dir %r does not name the root directory %s"
+                          % (v, root_dir))
+    v = s.get("computer")
+    if v is not None:
+        if not valid_computer_name(v):
+            raise MarkerError("root marker has an invalid computer name")
+        if computer is not None and computer == "":
+            raise MarkerError("root marker is bound to a computer; this computer's name is unavailable")
+        if computer is not None and v.lower() != computer.lower():
+            raise MarkerError("root marker is bound to another computer")
+    return s
 
 
 def match(pattern, name):

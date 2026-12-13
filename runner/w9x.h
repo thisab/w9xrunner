@@ -8,7 +8,7 @@
 
 #include <stddef.h>
 
-#define W9X_VERSION       "0.1.0"
+#define W9X_VERSION       "0.2.0"
 #define W9X_PROTOCOL      "1.0"
 
 /* PROTOCOL.md section 12 */
@@ -33,6 +33,8 @@
 #define W9X_HEARTBEAT_LEN 512
 #define W9X_DETAIL_MAX    120
 #define W9X_UNSET         0xFFFFFFFFUL  /* "empty" for optional numbers */
+#define W9X_MAX_ROOT_DIR  8             /* PROTOCOL 2.2 */
+#define W9X_MAX_COMPUTER  15            /* PROTOCOL 3 (NetBIOS name length) */
 
 /* ---- ini.c ---- */
 
@@ -86,6 +88,8 @@ int w9x_valid_job_id(const char *s);
 int w9x_valid_root_id(const char *s);
 int w9x_valid_file_name(const char *s);
 int w9x_valid_pattern(const char *s);
+int w9x_valid_root_dir(const char *s);      /* nested root directory name */
+int w9x_valid_computer_name(const char *s); /* marker computer= value */
 int w9x_match(const char *pattern, const char *name);   /* case-insensitive */
 int w9x_eq_ci(const char *a, const char *b);
 int w9x_cmp_ci(const char *a, const char *b);
@@ -149,6 +153,14 @@ typedef struct {
 void w9x_result_init(w9x_result *r, const char *job_id, const char *instance);
 /* Returns length, or -1 on overflow. */
 long w9x_format_result(const w9x_result *r, char *out, unsigned long cap);
+
+/* Parses and checks a root marker (PROTOCOL 3). root_dir is "" for the
+ * share-level root. computer is the local computer name ("" if it could not
+ * be read), or NULL to check only the syntax of a computer= key. Returns 0, or
+ * -1 with a static message of at most W9X_DETAIL_MAX bytes in *err. */
+int w9x_marker_check(w9x_ini *d, const char *data, unsigned long len,
+                     const char *root_id, const char *root_dir,
+                     const char *computer, const char **err);
 
 /* Fills exactly W9X_HEARTBEAT_LEN bytes (PROTOCOL section 11). */
 void w9x_format_heartbeat(char *out, const char *instance, unsigned long seq,

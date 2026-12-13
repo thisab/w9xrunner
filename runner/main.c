@@ -21,7 +21,10 @@ static const char notice[] =
 
 /* configuration */
 static char g_local[PATHMAX];      /* C:\W9XRUNNER (no trailing backslash) */
-static char g_share[PATHMAX];      /* W: or \\server\share (no trailing backslash) */
+static char g_base[PATHMAX];       /* share_root: W: or \\server\share (no trailing backslash) */
+static char g_share[PATHMAX];      /* operational root: g_base, or g_base\root_dir */
+static char g_root_dir[W9X_MAX_ROOT_DIR + 1];   /* "" for the share-level root */
+static char g_computer[W9X_MAX_COMPUTER + 1];   /* "" if unavailable */
 static char g_root_id[65];
 static unsigned long g_poll_ms = 2000, g_work_keep = 10, g_min_free_kb = 4096;
 
@@ -32,7 +35,7 @@ static DWORD g_last_hb;
 static const char *g_state = "starting";
 static char g_job[W9X_JOB_ID_LEN + 1];
 static char g_detail[W9X_DETAIL_MAX + 1];
-static int g_root_ok, g_need_recovery = 1, g_hb_failed;
+static int g_root_ok, g_need_recovery = 1, g_hb_failed, g_dir_ok;
 static volatile int g_stop;
 
 /* large buffers: static, never on the stack */
@@ -231,9 +234,9 @@ static int set_share_root(const char *v)
     const char *p;
     int parts = 0, len = 0;
     if (alpha(v[0]) && v[1] == ':' && (n == 2 || (n == 3 && v[2] == '\\'))) {
-        g_share[0] = v[0];
-        g_share[1] = ':';
-        g_share[2] = '\0';
+        g_base[0] = v[0];
+        g_base[1] = ':';
+        g_base[2] = '\0';
         return 0;
     }
     if (n < 5 || n >= 200 || v[0] != '\\' || v[1] != '\\')
@@ -253,9 +256,9 @@ static int set_share_root(const char *v)
     }
     if (!((parts == 1 && len > 0) || (parts == 2 && len == 0)))
         return -1;
-    strcpy(g_share, v);
-    if (g_share[n - 1] == '\\')
-        g_share[n - 1] = '\0';
+    strcpy(g_base, v);
+    if (g_base[n - 1] == '\\')
+        g_base[n - 1] = '\0';
     return 0;
 }
 
@@ -307,6 +310,17 @@ static int load_config(void)
         log3("config: share_root missing or not a drive or UNC share root", "", "");
         return -1;
     }
+    v = w9x_ini_get(&g_ini, "runner", "root_dir");      /* PROTOCOL 2.2, D-032 */
+    if (v != NULL && !w9x_valid_root_dir(v)) {
+        log3("config: root_dir is not a valid root directory name (1-8 of A-Z a-z 0-9 _ -)", "", "");
+        return -1;
+    }
+    if (v != NULL)
+        strcpy(g_root_dir, v);
+    if (g_root_dir[0] == '\0')
+        strcpy(g_share, g_base);
+    else if (fs_join(g_share, g_base, g_root_dir) != 0)
+        return -1;
     v = w9x_ini_get(&g_ini, "runner", "root_id");
     if (v == NULL || !w9x_valid_root_id(v)) {
         log3("config: root_id missing or invalid", "", "");
@@ -317,8 +331,10 @@ static int load_config(void)
         cfg_uint("min_free_kb", 0, 1048576UL, &g_min_free_kb))
         return -1;
     forbid = w9x_ini_get(&g_ini, "runner", "forbid");
-    if (forbid != NULL && (forbidden(g_share, forbid) || forbidden(g_local, forbid))) {
-        log3("config: share_root or local root is forbidden by 'forbid': ", g_share, "");
+    if (forbid != NULL && (forbidden(g_base, forbid) || forbidden(g_share, forbid) ||
+                           forbidden(g_local, forbid))) {
+        log3("config: share_root, operational root or local root is forbidden by 'forbid': ",
+             g_share, "");
         return -1;
     }
     return 0;
@@ -327,28 +343,54 @@ static int load_config(void)
 /* ------------------------------------------------------------------ */
 /* root marker and heartbeat                                           */
 
-static int check_root(void)
+typedef struct {
+    int n, dir;
+} name_count;
+
+/* Entries of the share's top level named like root_dir (case-insensitive,
+ * long or short name). */
+static int count_entry(void *vctx, const WIN32_FIND_DATAA *fd)
+{
+    name_count *c = (name_count *)vctx;
+    if (w9x_eq_ci(fd->cFileName, g_root_dir) ||
+        (fd->cAlternateFileName[0] != '\0' && w9x_eq_ci(fd->cAlternateFileName, g_root_dir))) {
+        c->n++;
+        c->dir = (fd->dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY) != 0;
+    }
+    return 0;
+}
+
+static int check_root_once(void)
 {
     char path[PATHMAX];
     unsigned long len;
-    const char *v;
+    const char *err;
     static const char *const dirs[3] = { "jobs", "running", "results" };
     int i;
 
+    /* PROTOCOL 2.2: a nested root's name must appear exactly once in the
+     * share's top level. Listed (names only) on first use and after a failure. */
+    if (g_root_dir[0] != '\0' && !g_dir_ok) {
+        name_count c;
+        c.n = c.dir = 0;
+        if (fs_list(g_base, count_entry, &c) != 0) {
+            strcpy(g_detail, "cannot list the share to find root_dir");
+            return -1;
+        }
+        if (c.n != 1 || !c.dir) {
+            strcpy(g_detail, c.n == 0 ? "root_dir not found in the share"
+                   : c.n > 1 ? "root_dir appears more than once in the share (case-insensitive)"
+                   : "root_dir is not a directory");
+            return -1;
+        }
+    }
     if (fs_join(path, g_share, ".w9xrunner-root") != 0 ||
         fs_read_small(path, g_text, W9X_INI_MAX_FILE, &len) != 0) {
         strcpy(g_detail, "root marker missing or unreadable");
         return -1;
     }
-    if (w9x_ini_parse(&g_ini, g_text, len) != 0 || g_ini.nsec != 1 ||
-        strcmp(g_ini.first_section, "w9xrunner-root") != 0 ||
-        (v = w9x_ini_get(&g_ini, "w9xrunner-root", "format")) == NULL || strcmp(v, "1") != 0) {
-        strcpy(g_detail, "root marker invalid");
-        return -1;
-    }
-    v = w9x_ini_get(&g_ini, "w9xrunner-root", "root_id");
-    if (v == NULL || strcmp(v, g_root_id) != 0) {
-        strcpy(g_detail, "root marker has a different root_id");
+    if (w9x_marker_check(&g_ini, g_text, len, g_root_id, g_root_dir, g_computer, &err) != 0) {
+        strcpy(g_detail, err);
         return -1;
     }
     for (i = 0; i < 3; i++)
@@ -357,6 +399,13 @@ static int check_root(void)
             return -1;
         }
     return 0;
+}
+
+static int check_root(void)
+{
+    int rc = check_root_once();
+    g_dir_ok = rc == 0;
+    return rc;
 }
 
 static void heartbeat(int force)
@@ -1057,6 +1106,9 @@ int main(int argc, char **argv)
     log3("W9xRunner " W9X_VERSION " starting, local root ", g_local, "");
     if (load_config() != 0)
         return 2;
+    size = sizeof g_computer;                    /* D-033: read once, never changes */
+    if (!GetComputerNameA(g_computer, &size))
+        g_computer[0] = '\0';
     tm_init();
     tm_now(&t);
     mix[0] = (unsigned long)t.LowPart;
@@ -1070,7 +1122,9 @@ int main(int argc, char **argv)
     }
     SetConsoleCtrlHandler(on_ctrl, TRUE);
     log3("instance ", g_instance, tm_qpc ? ", timer qpc" : ", timer tick");
-    log3("share root ", g_share, "");
+    log3("share root ", g_base, g_root_dir[0] != '\0' ? ", nested root" : ", share-level root");
+    log3("operational root ", g_share, "");
+    log3("computer name ", g_computer[0] != '\0' ? g_computer : "(unavailable)", "");
 
     while (!g_stop && check_root() != 0) {
         log3("share root not usable: ", g_detail, "; waiting");
@@ -1079,7 +1133,7 @@ int main(int argc, char **argv)
     if (g_stop)
         return 0;
     if (other_runner_active()) {
-        log3("another runner is active on this share root; exiting", "", "");
+        log3("another runner is active on this root; exiting", "", "");
         return 3;
     }
     g_root_ok = 1;

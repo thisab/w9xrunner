@@ -116,6 +116,34 @@ int w9x_valid_pattern(const char *s)
     return shape_ok(s, 1);
 }
 
+/* PROTOCOL 2.2: 1-8 of A-Z a-z 0-9 _ -, first a letter or digit, no device
+ * name, not a protocol directory. A valid 8.3 name without extension. */
+int w9x_valid_root_dir(const char *s)
+{
+    size_t i, n = strlen(s);
+    if (n < 1 || n > W9X_MAX_ROOT_DIR || !is_alnum(s[0]))
+        return 0;
+    for (i = 1; i < n; i++)
+        if (!is_alnum(s[i]) && s[i] != '_' && s[i] != '-')
+            return 0;
+    if (w9x_eq_ci(s, "jobs") || w9x_eq_ci(s, "running") || w9x_eq_ci(s, "results"))
+        return 0;
+    return !reserved_base(s);
+}
+
+/* PROTOCOL 3: 1-15 characters a Windows 9x computer name may hold. */
+int w9x_valid_computer_name(const char *s)
+{
+    static const char extra[] = "!@#$%^&()-_'{}.~";
+    size_t i, n = strlen(s);
+    if (n < 1 || n > W9X_MAX_COMPUTER)
+        return 0;
+    for (i = 0; i < n; i++)
+        if (!is_alnum(s[i]) && strchr(extra, s[i]) == NULL)
+            return 0;
+    return 1;
+}
+
 /* '*' any sequence (dots included), '?' one character. Iterative, with one
  * backtracking point, so it runs in O(len(p) * len(n)). */
 int w9x_match(const char *p, const char *n)

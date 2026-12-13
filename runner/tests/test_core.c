@@ -97,6 +97,10 @@ static void vec_names(const char *dir)
             got = w9x_valid_root_id(field[2]);
         else if (strcmp(field[0], "arg") == 0)
             got = w9x_valid_arg(field[2]);
+        else if (strcmp(field[0], "rootdir") == 0)
+            got = w9x_valid_root_dir(field[2]);
+        else if (strcmp(field[0], "computer") == 0)
+            got = w9x_valid_computer_name(field[2]);
         check(got == ok, field[2], "names.txt", ln);
     }
     fclose(f);
@@ -181,6 +185,31 @@ static void vec_job(const char *dir)
         r = w9x_job_parse(&job, &ini, field[2], flen[2], field[1], &err);
         check((r == 0) == (strcmp(field[0], "ok") == 0), "job", "job.txt", ln);
     }
+    fclose(f);
+}
+
+/* expect root_dir computer content; root_id fixed (vectors/marker.txt) */
+static void vec_marker(const char *dir)
+{
+    FILE *f = open_vec(dir, "marker.txt");
+    int ln = 0, rows = 0;
+    const char *err;
+    while (fgets(line, sizeof line, f)) {
+        int r;
+        const char *computer;
+        ln++;
+        if (line[0] == '#' || split(line) != 4)
+            continue;
+        rows++;
+        err = NULL;
+        computer = strcmp(field[2], "*") == 0 ? NULL : field[2];
+        r = w9x_marker_check(&ini, field[3], flen[3], "3f2a9c1e-0000-4000-8000-00000000test",
+                             field[1], computer, &err);
+        check((r == 0) == (strcmp(field[0], "ok") == 0), "marker", "marker.txt", ln);
+        check(r == 0 || (err != NULL && strlen(err) <= W9X_DETAIL_MAX), "marker message",
+              "marker.txt", ln);
+    }
+    check(rows >= 30, "marker rows", "marker.txt", 0);
     fclose(f);
 }
 
@@ -296,6 +325,7 @@ int main(int argc, char **argv)
     vec_cmdline(argv[1]);
     vec_ini(argv[1]);
     vec_job(argv[1]);
+    vec_marker(argv[1]);
     printf("test_core: %d checks, %d failures\n", checks, failures);
     return failures ? 1 : 0;
 }

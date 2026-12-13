@@ -15,9 +15,12 @@ def text(b):
 class Vectors(unittest.TestCase):
     def test_names(self):
         fn = {"jobid": proto.valid_job_id, "file": proto.valid_file_name,
-              "pattern": proto.valid_pattern, "rootid": proto.valid_root_id, "arg": proto.valid_arg}
+              "pattern": proto.valid_pattern, "rootid": proto.valid_root_id, "arg": proto.valid_arg,
+              "rootdir": proto.valid_root_dir, "computer": proto.valid_computer_name}
         rows = read_vectors("names.txt")
         self.assertGreater(len(rows), 100)
+        kinds = {text(k) for _, (k, _, _) in rows}
+        self.assertTrue({"rootdir", "computer"} <= kinds)
         for n, (kind, expect, value) in rows:
             got = "\0" not in text(value) and fn[text(kind)](text(value))
             self.assertEqual(got, expect == b"1", "names.txt:%d %r" % (n, value))
@@ -54,6 +57,17 @@ class Vectors(unittest.TestCase):
             else:
                 with self.assertRaises(proto.ProtocolError, msg="job.txt:%d" % n):
                     proto.parse_job(content, text(dirid))
+
+    def test_marker(self):
+        rows = read_vectors("marker.txt")
+        self.assertGreaterEqual(len(rows), 30)
+        for n, (expect, root_dir, computer, content) in rows:
+            comp = None if computer == b"*" else text(computer)
+            if expect == b"ok":
+                proto.check_marker(content, helpers.ROOT_ID, text(root_dir), comp)
+            else:
+                with self.assertRaises(proto.MarkerError, msg="marker.txt:%d" % n):
+                    proto.check_marker(content, helpers.ROOT_ID, text(root_dir), comp)
 
     def test_max_exe_path_worked_example(self):
         # PROTOCOL 6 / D-026: the documented example, byte for byte

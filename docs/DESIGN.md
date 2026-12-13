@@ -84,7 +84,7 @@ The runner is started by hand as `W9XRUN.EXE [local_root]`. `local_root` default
 | Key | Default | Notes |
 |---|---|---|
 | `share_root` | required | A drive root (`W:\`) or a UNC share root (`\\fileserver\W9XRUNNER` or `\\192.0.2.10\W9XRUNNER`) |
-| `root_dir` | empty | The root directory name of a nested root (PROTOCOL §2.2), e.g. `PC2`. Empty or absent: the share-level root, as in 0.1.0 |
+| `root_dir` | absent | The root directory name of a nested root (PROTOCOL §2.2), e.g. `PC2`. Absent: the share-level root, as in 0.1.0. An empty or invalid value is refused |
 | `root_id` | required | Must match the marker of the operational root |
 | `poll_ms` | 2000 | 1000–60000 |
 | `work_keep` | 10 | The number of local work directories kept (0–100) |

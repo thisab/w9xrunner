@@ -1,0 +1,41 @@
+# Root marker vectors (PROTOCOL 3), read by runner/tests/test_core.c and tests/.
+# expect(ok|err) root_dir computer content
+# root_id is always 3f2a9c1e-0000-4000-8000-00000000test. root_dir \- is the share-level
+# root. computer: * = not compared (CLI), \- = name unavailable, else the
+# local computer name the runner compares with.
+ok \- * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0a
+ok \- PC2 [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0a
+ok \- \- [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0a
+ok \- * ;\x20W9xRunner\x20root\x20marker.\x0d\x0a[w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0a
+ok \- * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0aextra=ignored\x0d\x0a
+ok \- * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0acomputer=PC2\x0d\x0a
+ok \- PC2 [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0acomputer=PC2\x0d\x0a
+ok \- pc2 [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0acomputer=PC2\x0d\x0a
+ok PC2 * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0aroot_dir=PC2\x0d\x0a
+ok pc2 * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0aroot_dir=PC2\x0d\x0a
+ok PC2 * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0aroot_dir=pc2\x0d\x0a
+ok PC2 PC2 [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0aroot_dir=PC2\x0d\x0acomputer=PC2\x0d\x0a
+ok PC2 * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_dir=PC2\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0acomputer=LAB.PC2\x0d\x0a
+err \- * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=0000000000-other\x0d\x0a
+err \- * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0a
+err \- * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=\x0d\x0a
+err \- * [w9xrunner-root]\x0d\x0aformat=2\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0a
+err \- * [w9xrunner-root]\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0a
+err \- * [other]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0a
+err \- * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0a[extra]\x0d\x0a
+err \- * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0a
+err \- * \xff\xfe
+err \- * \-
+err \- * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0aroot_dir=PC2\x0d\x0a
+err PC2 * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0a
+err PC2 * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0aroot_dir=PC3\x0d\x0a
+err PC2 * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0aroot_dir=\x0d\x0a
+err PC2 * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0aroot_dir=PC.2\x0d\x0a
+err PC2 * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0aroot_dir=PC2\x20\x0d\x0a
+err JOBS * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0aroot_dir=JOBS\x0d\x0a
+err \- PC3 [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0acomputer=PC2\x0d\x0a
+err \- \- [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0acomputer=PC2\x0d\x0a
+err \- * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0acomputer=\x0d\x0a
+err \- * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0acomputer=PC\x202\x0d\x0a
+err \- * [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0acomputer=ABCDEFGHIJKLMNOP\x0d\x0a
+err PC2 PC2X [w9xrunner-root]\x0d\x0aformat=1\x0d\x0aroot_id=3f2a9c1e-0000-4000-8000-00000000test\x0d\x0aroot_dir=PC2\x0d\x0acomputer=PC2\x0d\x0a

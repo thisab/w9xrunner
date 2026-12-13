@@ -117,7 +117,8 @@ empty field. Lines starting with `#` are comments.
 - **Store.** `load_config` resolves the store once: `<store>` for the share-level root,
   or `<store>/roots/<root_id>` for a nested root. `wait`, `status` and `cleanup` use
   that directory. Before reusing an existing copy, `collect` calls `check_collected`,
-  which compares the stored `result.ini` with the share's (D-035).
+  which runs `compare_collected`, the comparison `cleanup` uses before deleting
+  (D-035).
 - **Output.** `target_info` adds `target` and `root_id` to every JSON object except
   errors, in both modes. Without targets, the text output is that of 0.1.0, and
   `status` prints the configured `root` as 0.1.0 did. `tests/test_compat.py` compares

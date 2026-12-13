@@ -187,8 +187,12 @@ Collection is done in a hidden temporary directory, which is renamed only when c
 
 `store`, `--store` and `W9XRUN_STORE` set one base for every target. Pointing an
 override at a namespace directory (`<store>/roots/<root_id>`) mixes roots, so do not.
-If a job ID then collides, `wait` refuses to reuse the stored copy, because its
-`result.ini` differs from the share's, and returns no result (D-035).
+If a job ID then collides, `wait` refuses to reuse the stored copy, because it differs
+from the share's result, and returns no result (D-035).
+
+Before reusing any stored result, `wait` compares it with the share's result, as `cleanup`
+does: the same files, byte for byte. It refuses the copy, and changes nothing, if the
+share's result changed or gained a file after collection, or if the local copy changed.
 
 ## 3. Windows runner
 

@@ -384,7 +384,7 @@ was accessed, and no physical job was submitted. Several runners in one share ar
 
 | Check | Result |
 |---|---|
-| `make test` (gcc, strict C89, then the Python suite) | `test_core`: 425 checks, 0 failures; `test_fsdiag`: 24 checks, 0 failures; Python: 105 tests, OK (99 at 63c4d13; 6 added by the compatibility check below) |
+| `make test` (gcc, strict C89, then the Python suite) | `test_core`: 425 checks, 0 failures; `test_fsdiag`: 24 checks, 0 failures; Python: 109 tests, OK (99 at 63c4d13; 6 added by the compatibility check and 4 by the D-035 revision below) |
 | `make sanitize` (clang, ASan and UBSan) | same counts, 0 failures |
 | `make runner inspect` on 0.2.0, built into `build/ow-0.2.0/` | no problems found; imports `KERNEL32.DLL` (55, adds `GetComputerNameA`) and `USER32.DLL!CharUpperA`; nothing above the 386; x87 only the runtime's `fnclex` |
 | `tools/inspect.py` on a copy of the archived 0.1.0 executable | no problems found (unchanged) |
@@ -420,7 +420,12 @@ What the host tests cover (`tests/test_targets.py`, `tests/test_compat.py`):
   added keys are exactly those listed in USAGE "Targets". The text output is identical
   apart from job IDs and the heartbeat sequence number;
 - a store override that points into another root's namespace, with a forced job-ID
-  collision: `wait` refuses the stored copy and changes nothing (D-035).
+  collision: `wait` refuses the stored copy and changes nothing (D-035);
+- identical `result.ini` files with different artifacts, all refused by `wait`:
+  - a `stdout.txt` with the same size and CRC-32 but other bytes, constructed in the test;
+  - a changed returned input in `job/`;
+  - an extra file on the share;
+  - a changed local copy.
 
 **Negative controls.** Each critical isolation test has a control that removes the
 safeguard and shows that the failure then happens or is detected:

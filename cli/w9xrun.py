@@ -303,22 +303,15 @@ def _verify(label, data, expected):
 
 
 def check_collected(root, final, job_id):
-    """D-035: an existing store copy is used only if its result.ini is the
-    share's, byte for byte. A copy from another root (a store override that
-    points into another namespace, and the same job id) is refused, never
-    returned as this job's result."""
+    """D-035: an existing store copy is reused only if it passes the comparison
+    cleanup uses (compare_collected): the same files as the share's result,
+    byte for byte. Otherwise nothing is returned and nothing is changed."""
     with root.sub("results") as results, results.sub(job_id) as rd:
-        shared = rd.read("result.ini", proto.INI_MAX_FILE)
-    path = os.path.join(final, "result.ini")
-    try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
-        with os.fdopen(fd, "rb") as f:
-            local = f.read(proto.INI_MAX_FILE + 1)
-    except OSError as e:
-        raise RootError("%s: %s; the store copy of %s is incomplete" % (path, e.strerror, job_id)) from e
-    if local != shared:
-        raise RootError("%s holds a different result for job %s than %s (another root's job "
-                        "with the same id?); check the store setting" % (final, job_id, root.label))
+        _, why = compare_collected(rd, final, job_id)
+    if why:
+        raise RootError("%s does not match the share's result of job %s (%s); it may belong to "
+                        "another root's job with the same id (check the store setting), or the "
+                        "result changed after collection" % (final, job_id, why))
 
 
 def collect(cfg, root, job_id):
@@ -532,6 +525,38 @@ def _share_files(rd):
     return found
 
 
+def compare_collected(rd, final, job_id):
+    """Compares the share's results/<id> (open as rd) with the store copy
+    `final` (SECURITY 4, D-035). Returns (sorted paths, None) when both hold
+    the same set of files, every share file matches its size and CRC-32 in
+    collected.ok, and every local file equals the share's byte for byte; else
+    (None, reason). It establishes equality at the time of reading, nothing
+    about where either copy came from."""
+    expected = load_collected(final)
+    found = _share_files(rd)
+    if found is None or set(found) != set(expected):
+        return None, "share content differs from the collected copy"
+    try:
+        proto.parse_result(rd.read("result.ini", proto.INI_MAX_FILE), job_id)
+    except proto.ProtocolError as e:
+        return None, "invalid result.ini: %s" % e
+    for rel, (size, crc) in expected.items():
+        parts = rel.split("/")
+        if len(parts) == 2:
+            with rd.sub(parts[0]) as sd:
+                data = sd.read(parts[1], proto.MAX_JOB_SIZE)
+        else:
+            data = rd.read(rel, proto.MAX_JOB_SIZE)
+        local = os.path.join(final, *parts)
+        if not os.path.isfile(local) or os.path.islink(local):
+            return None, "local copy missing: %s" % rel
+        with open(local, "rb") as f:
+            ldata = f.read()
+        if (len(data), proto.crc32(data)) != (size, crc) or ldata != data:
+            return None, "verification failed: %s" % rel
+    return sorted(expected), None
+
+
 def _plan_result(root, store, job_id):
     with root.sub("results") as results, results.sub(job_id) as rd:
         if rd.kind("result.ini") != "file":
@@ -539,29 +564,7 @@ def _plan_result(root, store, job_id):
         final = os.path.join(store, job_id)
         if not os.path.isfile(os.path.join(final, "collected.ok")):
             return None, "not collected"
-        expected = load_collected(final)
-        found = _share_files(rd)
-        if found is None or set(found) != set(expected):
-            return None, "share content differs from the collected copy"
-        try:
-            proto.parse_result(rd.read("result.ini", proto.INI_MAX_FILE), job_id)
-        except proto.ProtocolError as e:
-            return None, "invalid result.ini: %s" % e
-        for rel, (size, crc) in expected.items():
-            parts = rel.split("/")
-            if len(parts) == 2:
-                with rd.sub(parts[0]) as sd:
-                    data = sd.read(parts[1], proto.MAX_JOB_SIZE)
-            else:
-                data = rd.read(rel, proto.MAX_JOB_SIZE)
-            local = os.path.join(final, *parts)
-            if not os.path.isfile(local) or os.path.islink(local):
-                return None, "local copy missing: %s" % rel
-            with open(local, "rb") as f:
-                ldata = f.read()
-            if (len(data), proto.crc32(data)) != (size, crc) or ldata != data:
-                return None, "verification failed: %s" % rel
-        return sorted(expected), None
+        return compare_collected(rd, final, job_id)
 
 
 def _plan_abandoned(root, job_id, now):

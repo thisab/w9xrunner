@@ -139,9 +139,11 @@ What is **not** protected:
   outside the target sections. Duplicate `root_id` values, duplicate `root_dir` values
   (case-insensitive) and unknown keys in a target section are refused. The local store
   of a nested root is `<store>/roots/<root_id>/` (D-034), and a store inside the share
-  is refused. A result already in the store is reused only when its `result.ini`
-  matches the share's byte for byte (D-035), so a store override that mixes roots
-  cannot return another root's result for a colliding job ID.
+  is refused. A result already in the store is reused only after the comparison in §4:
+  the same files as the share's result, byte for byte (D-035). If a store override mixes
+  roots and a job ID collides, `wait` then refuses the copy, unless both copies are
+  identical. The comparison shows that the two copies are equal. It does not show where
+  they came from.
 
 ### 3.3 Runner (Windows)
 
@@ -180,7 +182,11 @@ authentication: a computer name is neither unique nor protected.
   - `<id>` is a valid identifier;
   - its `result.ini` holds the same `job_id`;
   - a local `<store>/<id>/collected.ok` exists;
-  - each file still matches its local copy in size and CRC-32 when it is deleted.
+  - the share's result and `collected.ok` list the same set of files;
+  - each file still matches its size and CRC-32 in `collected.ok`, and equals its local
+    copy byte for byte, when it is deleted.
+
+  `wait` applies the same comparison before it reuses a stored result (D-035).
 
   The traversal is fixed: `results/<id>/` itself, then `files/` and `job/`, and never
   deeper. Anything unexpected leaves the whole result intact, for example an extra

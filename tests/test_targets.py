@@ -585,8 +585,8 @@ class ComputerBinding(MultiRootCase):
 
 # ==================================================================== local store
 class Store(MultiRootCase):
-    def collect(self, target, root):
-        sim = SimRunner(root, ok_exec, INST[target])
+    def collect(self, target, root, execute=ok_exec):
+        sim = SimRunner(root, execute, INST[target])
         sim.need_recovery = False
         job_id = self.cli("--target", target, "submit", "--collect", "*.log", self.exe)[1].decode().strip()
         sim.poll_once()
@@ -656,7 +656,7 @@ class Store(MultiRootCase):
         before = snapshot(ns2)
         st, out, err = self.cli("--target", "pc1", "--store", ns2, "--json", "wait", j2, "--timeout", "5")
         self.assertEqual(st, helpers.w9xrun.LOCAL_ERROR, err)
-        self.assertIn("holds a different result for job " + j2, err)
+        self.assertIn("does not match the share's result of job " + j2, err)
         self.assertEqual(snapshot(ns2), before)
         # the right store still works for both targets
         st, info, err = self.wait_json("pc2", j2)
@@ -688,7 +688,82 @@ class Store(MultiRootCase):
         os.unlink(os.path.join(self.store, "roots", RID2, j2, "result.ini"))
         st, _, err = self.wait_json("pc2", j2)
         self.assertEqual(st, helpers.w9xrun.LOCAL_ERROR)
-        self.assertIn("incomplete", err)
+        self.assertIn("local copy missing: result.ini", err)
+
+    # Identical result.ini files do not imply identical artifacts: result.ini
+    # covers stdout, stderr and files/ by size and CRC-32 only, and job/ not at all.
+    def assert_refused_with_same_result_ini(self, j2, reason):
+        ns2 = os.path.join(self.store, "roots", RID2)
+        with open(self.sp("PC2", "results", j2, "result.ini"), "rb") as f:
+            shared = f.read()
+        with open(os.path.join(ns2, j2, "result.ini"), "rb") as f:
+            self.assertEqual(f.read(), shared)          # a result.ini-only check would accept
+        before = snapshot(ns2), snapshot(self.sp("PC2"))
+        st, _, err = self.wait_json("pc2", j2)
+        self.assertEqual(st, helpers.w9xrun.LOCAL_ERROR, err)
+        self.assertIn(reason, err)
+        self.assertEqual((snapshot(ns2), snapshot(self.sp("PC2"))), before)
+
+    def test_same_result_ini_crc_collision_in_stdout_refused(self):
+        j2, _ = self.collect("pc2", self.sp("PC2"),
+                             lambda job: dict(ok_exec(job), stdout=b"remote program output\r\n"))
+        out = self.sp("PC2", "results", j2, "stdout.txt")
+        with open(out, "rb") as f:
+            data = f.read()
+        forged = self.crc_twin(data)                     # same size and CRC-32, other bytes
+        self.assertEqual((len(forged), proto.crc32(forged)), (len(data), proto.crc32(data)))
+        with open(out, "wb") as f:
+            f.write(forged)
+        self.assert_refused_with_same_result_ini(j2, "verification failed: stdout.txt")
+
+    def test_same_result_ini_different_returned_input_refused(self):
+        j2, _ = self.collect("pc2", self.sp("PC2"))
+        with open(self.sp("PC2", "results", j2, "job", "T.EXE"), "wb") as f:
+            f.write(b"MX")
+        self.assert_refused_with_same_result_ini(j2, "verification failed: job/T.EXE")
+
+    def test_same_result_ini_extra_share_file_refused(self):
+        j2, _ = self.collect("pc2", self.sp("PC2"))
+        with open(self.sp("PC2", "results", j2, "files", "extra.log"), "wb") as f:
+            f.write(b"x")
+        self.assert_refused_with_same_result_ini(j2, "share content differs from the collected copy")
+
+    def test_changed_store_copy_refused(self):
+        j2, _ = self.collect("pc2", self.sp("PC2"))
+        with open(os.path.join(self.store, "roots", RID2, j2, "files", "r.log"), "wb") as f:
+            f.write(b"LOG")
+        self.assert_refused_with_same_result_ini(j2, "verification failed: files/r.log")
+
+    @staticmethod
+    def crc_twin(data):
+        """Other bytes with the same length and CRC-32. CRC-32 is affine over
+        GF(2): flip bit 0 of byte 0, then XOR bytes 1-4 with a mask solved
+        (32x32 linear system) to restore the CRC."""
+        import zlib
+        base = bytearray(data)
+        base[0] ^= 1
+
+        def crc_with(mask):
+            b = bytearray(base)
+            for k in range(4):
+                b[1 + k] ^= (mask >> (8 * k)) & 0xFF
+            return zlib.crc32(bytes(b)), bytes(b)
+
+        def reduce(v, m, basis):
+            for bv, bm in basis:             # descending, distinct leading bits
+                if v ^ bv < v:
+                    v, m = v ^ bv, m ^ bm
+            return v, m
+
+        c0 = crc_with(0)[0]
+        basis = []
+        for j in range(32):
+            v, m = reduce(crc_with(1 << j)[0] ^ c0, 1 << j, basis)
+            if v:
+                basis = sorted(basis + [(v, m)], reverse=True)
+        rest, mask = reduce(c0 ^ zlib.crc32(data), 0, basis)
+        assert rest == 0
+        return crc_with(mask)[1]
 
 
 if __name__ == "__main__":

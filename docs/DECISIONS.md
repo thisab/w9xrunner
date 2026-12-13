@@ -648,31 +648,74 @@ flat entries of the share-level root, and the flat-layout code never touches the
 Renaming a target alias keeps its results reachable. Reprovisioning a root with a new
 `root_id` starts a new namespace, and the old local results stay where they are.
 
-## D-035 · 2026-12-13 · An existing store copy must match the share's result · proposed
+## D-035 · 2026-12-13 · An existing store copy must match the share's result · approved
+
+Approved by the reviewer on 2026-12-13 as a collision-detection improvement, with the
+`result.ini` comparison. The wider comparison below replaced it on the same day, after
+review: the reviewer asked whether identical `result.ini` files imply identical
+artifacts. The revision awaits review.
 
 **Decision.** Before `wait` (or `run`) reuses a result already in the local store, the CLI
-compares the stored `result.ini` with the share's, byte for byte. It reuses the copy only
-when they match. Otherwise it stops with a local error (status 105), naming the store
-directory, and changes nothing in the store or on the share. A missing stored
-`result.ini` is refused the same way. The check applies with and without targets.
+compares it with the share's `results/<id>/`, using the comparison `cleanup` uses
+before deleting (`compare_collected`, SECURITY §4):
+- the share's result and `collected.ok` list the same set of files, and the share's
+  traversal finds nothing unexpected;
+- the share's `result.ini` parses and names the job;
+- every share file matches its size and CRC-32 in `collected.ok`;
+- every local file equals the share's file byte for byte.
+
+When every condition holds, the copy is reused. Otherwise the CLI stops with a local error
+(status 105), gives the reason, and changes nothing in the store or on the share. The
+check applies with and without targets.
+
+**What the comparison establishes.** At the time it reads them, the store copy and the
+share's result hold the same files with the same bytes. It does **not** establish:
+- where either copy came from. Anyone who can write both the share and the store can
+  make them agree;
+- that nothing changes during or after the check;
+- integrity against deliberate changes made to the share and to `collected.ok` together.
+  CRC-32 detects accidental damage only; the byte comparison is what links the two
+  copies.
+
+**Why not `result.ini` alone (the first version).** Identical `result.ini` files do not
+imply identical artifacts:
+- `result.ini` covers `stdout.txt`, `stderr.txt` and `files/` only through sizes and
+  CRC-32 values. CRC-32 is not collision-resistant: other bytes with the same size and
+  CRC are easy to construct;
+- it does not cover the returned inputs in `job/`, or extra files;
+- it says nothing about the store copy, which may have changed after collection.
+
+As a collision detector, it was sufficient in practice. A second job with the same ID
+would almost always differ in `runner_instance` (32 random bits per runner start), in
+the timing values or in the local timestamps. But that is a probability, not a
+guarantee.
 
 **Alternatives.**
 - No check (0.1.0 behaviour). The store directory is chosen by job ID alone. A store
   override that points into another root's namespace (for example `--target pc1 --store
   <store>/roots/<root_id of pc2>`), or two roots sharing one flat store, would then return
   another root's result for a colliding job ID.
+- `result.ini` alone (the first version above). One small read, but it compares less
+  than the store copy holds.
 - A binding file in each store namespace that names its `root_id`. It would also detect
   mixing without a collision, but it adds a new local file format and changes the store
   layout that D-034 fixed.
 - A `store=` key per target. Rejected in D-034.
 
 **Rationale.** With one store base, D-034 makes the namespaces disjoint by construction.
-Only an explicit override can mix them. Even then a wrong result needs two jobs with the
-same ID: the same UTC second and the same 32 random bits. The check makes that case
-fail instead of returning the wrong result, at the cost of one small read from the share,
-and only when a stored copy already exists. `result.ini` names the job and the runner
-instance, so two different jobs do not produce identical files. `cleanup` already
-compares every file and keeps a mismatching result. `status` still classifies a result
-as `collected` from the presence of `collected.ok` alone; it is informative and deletes
-nothing.
+Only an explicit override can mix them, and a wrong result then also needs two jobs with
+the same ID: the same UTC second and the same 32 random bits. Reusing `cleanup`'s
+comparison gives `wait` and `cleanup` one definition of "the store copy matches the
+share", stated above together with its limits.
 
+**Cost and behaviour.** Reusing a stored result now reads the whole result from the
+share again: up to the sizes of the collected result, as `cleanup` does, but only when a
+stored copy already exists. A first collection is unchanged. `wait` refuses a stored
+result in these cases, where the first version returned it:
+- the share's result changed after collection;
+- an extra file appeared in it;
+- a `cleanup --apply` was interrupted after deleting part of it.
+
+The local copy stays readable in the store in every case. `status` still classifies a
+result as `collected` from the presence of `collected.ok` alone; it is informative and
+deletes nothing.

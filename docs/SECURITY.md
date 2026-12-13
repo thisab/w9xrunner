@@ -1,6 +1,8 @@
 # W9xRunner security model
 
 Status: design approved 2026-12-06. The safeguards below are implemented (M1). Physical results are in VALIDATION.md.
+The safeguards for several roots in one share (M3, D-032 to D-034) are implemented and
+host-tested, and not verified on hardware.
 
 **W9xRunner is not a secure remote execution service, and it is not a sandbox.** It is a
 development tool for a trusted operator on an isolated or trusted local network. Never
@@ -20,6 +22,7 @@ No test, including a comparison of directory listings, shows otherwise.
 | Files on the Linux workstation | A bug in the CLI. Hostile names in results | Mount and containment checks, operations relative to a directory descriptor, no following of symbolic links, results treated as untrusted input |
 | Files on the test machine outside the local root | A bug in the runner | Contained local paths, deletion bounded to `work\<id>\` |
 | Test results | Partial or corrupted data | Publication markers, size and CRC-32 checks |
+| Another root's queue and results in the same share | A configuration mistake: a runner or a CLI command addressing the wrong root | One marker per root with its own `root_id` and `root_dir`, optional computer binding, explicit target selection, one validated path component (§3.4) |
 
 What is **not** protected:
 
@@ -61,16 +64,21 @@ What is **not** protected:
 
 ### 3.1 Both components
 
-1. **Dedicated root only.** Every share path is the configured root plus validated
-   components, with no fallback directory.
+1. **Dedicated root only.** Every share path is the configured operational root plus
+   validated components, with no fallback directory. The operational root is the share
+   itself, or one validated subdirectory of it (PROTOCOL §2.2).
 2. **Marker check.** Each component refuses to operate if `.w9xrunner-root` is missing,
-   invalid, or carries an unexpected `root_id`. The runner checks it at startup and at
+   invalid, carries an unexpected `root_id`, or has a `root_dir` that does not name its
+   own directory (PROTOCOL §3). The runner also enforces an optional `computer` binding. The runner checks it at startup and at
    every poll. The CLI checks it at the start of every command. Neither ever creates or
    deletes the marker, the root or the `jobs/`, `running/` and `results/` directories.
 3. **Validated names.** Each path component is one of three things:
    - a fixed protocol name;
    - a job identifier (PROTOCOL §4.1);
    - a job file name (§4.2).
+
+   A nested root's directory name follows its own, narrower rule (PROTOCOL §2.2): 1–8
+   characters, no dot, not a device name or a protocol directory name.
 
    Validation rejects:
    - absolute paths, drive letters, UNC paths, separators, `.` and `..`;
@@ -82,15 +90,20 @@ What is **not** protected:
 4. **Limited enumeration.** On the share, only the following are listed:
    - `jobs/`, `running/` and `results/`;
    - the contents of `jobs/<id>/` and `running/<id>/`;
-   - `results/<id>/` and its `files/` and `job/` subdirectories.
+   - `results/<id>/` and its `files/` and `job/` subdirectories;
+   - for a nested root only, the share's top level, by name only, to find the root
+     directory and detect case-insensitive duplicates. Nothing found there is read,
+     opened or followed, except the configured root directory.
 
    Locally, only `work\` and `work\<id>\…` are listed. Nothing is ever walked from a
    drive root, and nothing outside the roots is ever listed.
 5. **No broad wildcard deletion.** Files are deleted one at a time, each by an explicit
    name that was listed and validated first. Directories are removed with a
    non-recursive `rmdir`. There is no `rmtree`, `rm -r` or `DEL *.*`.
-6. **Forbidden locations.** The runner refuses any `share_root` or `local_root` that
-   starts with a prefix listed in `forbid`, and never opens such paths. The real
+6. **Forbidden locations.** The runner refuses any `share_root`, operational root
+   (`share_root\root_dir`) or `local_root` that starts with a prefix listed in `forbid`,
+   and never opens such paths. On a machine that serves a nested root, the operator may
+   list the other nested roots of the share in `forbid`. The real
    environment's forbidden shares and drives belong in the ignored `config.local.ini`.
 
 ### 3.2 CLI (Linux)
@@ -104,6 +117,17 @@ What is **not** protected:
   (or `//<server>/<share>` for GVFS) must also match one of the accepted entries (host
   name or IP). A share that is not mounted therefore fails before the marker is even
   read.
+- A nested root is opened from the share's directory descriptor, never by a path
+  string. The CLI requires:
+  - a valid root directory name;
+  - exactly one entry in the share's top level with that name, compared
+    case-insensitively and spelled exactly as configured;
+  - a directory, not a link, according to `lstat`;
+  - an `openat` with `O_NOFOLLOW | O_DIRECTORY`;
+  - the same `st_dev` as the share, so nothing mounted over the name is entered.
+
+  The share's descriptor is then closed. Only the nested root's descriptor stays open,
+  so sibling roots cannot be reached by any later operation.
 - Inside the root, every operation goes through a descriptor relative to the root's
   directory, opened with `O_NOFOLLOW` and `O_DIRECTORY`. Every entry is checked with
   `lstat`, and anything that is not a plain file or directory is rejected.
@@ -111,13 +135,40 @@ What is **not** protected:
   copying, and local paths are built only from validated components.
 - Remote stdout and stderr are printed raw and may contain terminal escape sequences.
   Use `--json` with the stored files when that matters.
+- Targets: once targets are configured, there is no default target and no `root_id`
+  outside the target sections. Duplicate `root_id` values, duplicate `root_dir` values
+  (case-insensitive) and unknown keys in a target section are refused. The local store
+  of a nested root is `<store>/roots/<root_id>/` (D-034), and a store inside the share
+  is refused.
 
 ### 3.3 Runner (Windows)
 
 - `share_root` is a drive root or a UNC share root, and must not be under a `forbid`
-  prefix. `local_root` is `X:\NAME`, never a drive root and never UNC.
+  prefix. `root_dir`, if set, is one validated name, and the operational root it forms
+  must not be under a `forbid` prefix either. `local_root` is `X:\NAME`, never a drive
+  root and never UNC.
 - Every path is checked against `MAX_PATH` before use. Old work directories are deleted
   only under `work\<valid-id>\`, with recursion bounded at depth 8.
+
+### 3.4 Several roots in one share
+
+The roots of one share (PROTOCOL §2.2) are isolated **operationally**:
+- every runner works only in its configured root;
+- every CLI command works in exactly one selected root;
+- recovery and `cleanup` never leave that root;
+- the CLI's store keeps every root's collected results apart.
+
+This protects against configuration mistakes and against bugs in W9xRunner. It is **not
+security isolation**. A program submitted to one root runs with the Windows user's
+access to the whole share, and can read, plant or delete jobs and results in every other
+root through the same drive letter or UNC path. Isolating them would need separate
+shares or server-side permissions per machine, which W9xRunner does not configure.
+
+Two machines configured with the same root are **not reliably detected**. The startup
+heartbeat check is best-effort (PROTOCOL §11). There is no lock on the share, so mutual
+exclusion is not guaranteed. The safeguards against this mistake are a distinct
+`root_id` per root and the optional computer binding (D-033). The computer binding is not
+authentication: a computer name is neither unique nor protected.
 
 ## 4. Cleanup rules
 
@@ -154,8 +205,14 @@ What is **not** protected:
 - **CIFS and symbolic links.** The CLI rejects entries that `lstat` reports as links.
   It cannot see links that Samba resolves on the server. That relies on the server
   settings in §2, which are not yet confirmed.
-- **Marker placement.** A marker copied into the wrong directory, with the correct
-  `root_id`, would be accepted.
+- **Marker placement.** A share-level marker copied into another share's top level,
+  with the correct `root_id`, would be accepted. A marker copied into another nested
+  root's directory, or between a nested and a share-level root, is refused, because of
+  `root_dir` (D-032).
+- **Same root on two machines.** It is detected only on a best-effort basis (§3.4).
+  `computer` narrows the risk only when it is set.
+- **Programs and sibling roots.** A submitted program can reach every root of the share
+  (§3.4).
 - **Orphaned processes.** Child processes of a timed-out job, and jobs left running by a
   killed runner, may keep running and affect later jobs.
 - **OS hangs.** A complete hang cannot be recovered remotely.

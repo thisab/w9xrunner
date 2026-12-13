@@ -1,6 +1,9 @@
 # W9xRunner filesystem job protocol
 
-Version **1.0**. Status: **design frozen (approved 2026-12-06), not yet implemented or verified.**
+Version **1.0**. Status: frozen 2026-12-06 (D-024); normal operation verified on Windows 98
+SE (M2). **Revision 2026-12-13 (D-032, D-033):** several roots in one share (§2.2) and two
+optional marker keys (§3). The job, result and heartbeat formats are unchanged, and every
+file still carries `protocol=1.0`.
 
 This document is normative. The runner and the CLI must agree with it. Any change to the
 protocol is made here first, then in the shared test vectors (`vectors/`), then in code.
@@ -11,17 +14,20 @@ Examples use placeholder names: server `fileserver` (or `192.0.2.10`), share
 
 ## 1. Parties and terms
 
-- **Root**: the dedicated shared directory, exported by an SMB server as its own share.
+- **Share**: the dedicated shared directory, exported by an SMB server as its own share.
   The CLI sees it at a mount point that the operator mounts, and the runner sees it through
   a drive letter or a UNC path. The UNC path may name the server or give its IP address.
+- **Root** (operational root): a directory that holds one marker, one heartbeat and one
+  set of `jobs/`, `running/` and `results/`. It is either the share's own directory (the
+  **share-level root**) or a direct subdirectory of it (a **nested root**, §2.2).
 - **CLI**: the Linux command-line client (`w9xrun`).
 - **Runner**: the native Win32 program (`W9XRUN.EXE`) on the test machine.
 - **Job**: one execution of one executable with its input files.
 - **Local root**: the runner's local directory on the test machine (default
   `C:\W9XRUNNER`).
 
-Version 1.0 supports exactly one runner per root. Several CLI processes MAY submit
-concurrently.
+Version 1.0 supports exactly one runner per root. One share MAY hold several roots, each
+served by its own runner (§2.2). Several CLI processes MAY submit concurrently.
 
 ## 2. Root layout
 
@@ -51,21 +57,79 @@ create and rewrite `runner.ini`.
 
 The runner never deletes anything on the share.
 
+### 2.2 Several roots in one share
+
+```
+<share>/
+    .w9xrunner-root       share-level root (optional), e.g. an existing installation
+    runner.ini  jobs/  running/  results/
+    PC2/                  a nested root
+        .w9xrunner-root   marker with root_dir=PC2
+        runner.ini  jobs/  running/  results/
+```
+
+- A nested root is a direct subdirectory of the share's directory. Roots are never nested
+  more deeply, and a nested root never contains another root.
+- Its directory name (the **root directory name**) has 1 to 8 characters from
+  `A–Z a–z 0–9 _ -`, starts with a letter or a digit, and is not a reserved device name
+  (§4.2) or `jobs`, `running` or `results`, compared case-insensitively. Such a name is a
+  valid 8.3 name without an extension: it needs no long-name support, and it cannot be a
+  short-name alias, because it contains no `~`.
+- Every root has its own marker, with a `root_id` that no other root of the share uses.
+  The roots of a share are independent. Each has its own queue, heartbeat, results and
+  runner, and nothing in one root refers to another.
+- A component that operates a nested root MAY list the share's top level, by name only,
+  to find the root directory. Neither component reads or lists anything else above or
+  beside its own root. The share-level root's runner and CLI never list the share's top
+  level, so nested roots do not affect them.
+- If the share's top level holds the root directory name more than once, compared
+  case-insensitively, or holds it as something other than a directory, that root is
+  unusable and both components refuse to operate it.
+- The operator provisions each nested root by hand, like the share-level root (§2).
+  Neither component creates, renames or deletes a root.
+
 ## 3. Root marker
 
-The marker file `.w9xrunner-root` uses the INI format of §5:
+The marker file `<root>/.w9xrunner-root` uses the INI format of §5:
 
 ```
 ; W9xRunner root marker. Created by hand. Do not delete.
 [w9xrunner-root]
 format=1
 root_id=<id>
+root_dir=<name>        nested roots only
+computer=<name>        optional
 ```
 
-`root_id` matches `^[a-z0-9-]{8,64}$`. A UUID is recommended. The CLI and the runner are
-each configured with the expected `root_id`. Each MUST refuse to operate if the marker
-is missing or unparsable, has an unknown `format`, or holds a different `root_id`.
-Neither creates the marker.
+| Key | Required | Value |
+|---|---|---|
+| `format` | yes | `1` |
+| `root_id` | yes | `^[a-z0-9-]{8,64}$`. A UUID is recommended |
+| `root_dir` | in a nested root; absent in the share-level root | The root directory name (§2.2), equal to the directory's name compared case-insensitively |
+| `computer` | no | The name of the only computer whose runner may operate this root: 1 to 15 characters from `A–Z a–z 0–9` and ``! @ # $ % ^ & ( ) - _ ' { } . ~`` |
+
+The CLI and the runner are each configured with the expected `root_id`, and for a nested
+root with the root directory name. Each MUST refuse to operate if:
+- the marker is missing or unparsable, or has an unknown `format`;
+- it holds a different `root_id`;
+- in a nested root, its `root_dir` is missing or names another directory;
+- in the share-level root, it has a `root_dir`;
+- `root_dir` or `computer` is present but empty or invalid.
+
+So a marker copied into another directory, or copied between the two kinds of root, is
+refused (D-032). Neither component creates the marker.
+
+**Computer binding** (D-033). If `computer` is present, the runner compares it with the
+name that `GetComputerNameA` returns, ASCII case-insensitively, and refuses to operate the
+root if they differ or if the name cannot be read. The CLI checks only the syntax. The
+binding protects against configuration mistakes, such as a configuration copied to the
+wrong machine. It is not authentication: computer names are not unique, not protected and
+easy to change.
+
+The marker stays `format=1`. Readers ignore unknown keys (§5), so 0.1.0 components ignore
+`root_dir` and `computer`. A 0.1.0 runner or CLI cannot be configured with a nested root,
+so it never operates one. On a share-level marker it ignores `computer`: the binding is
+enforced only by runners of version 0.2.0 or later.
 
 The marker's name begins with a dot and is not a valid 8.3 name. Windows 95/98 can reach
 it only through long file names on the network redirector. **This is to be verified on
@@ -351,7 +415,8 @@ earlier, unfinished cycle (DECISIONS D-007).
 ### 10.1 What is and is not guaranteed
 
 The at-most-once property holds as long as:
-- a single runner uses the root;
+- a single runner uses the root. Several roots in one share each have their own runner
+  (§2.2); the startup check of §11 is best-effort and is not mutual exclusion;
 - the server performs each rename atomically;
 - nobody moves directories by hand.
 
@@ -395,10 +460,19 @@ The runner is **alive** if `seq` changes within 8 seconds (3 intervals plus 2 se
 Otherwise it is **stale**. A stale runner may be dead or hung, or simply blocked in a slow
 SMB call.
 
-**Second runner.** At startup the runner reads the heartbeat over 5 seconds. If a valid
-heartbeat from another `instance` advances during that time, the runner exits without
-claiming anything. This check is best-effort. While two runners are active, the atomic
-claim still prevents them from executing the same job.
+**Second runner.** At startup the runner reads the heartbeat of its own root over 5
+seconds. If a valid heartbeat from another `instance` advances during that time, the
+runner exits without claiming anything. Runners of other roots in the same share are not
+seen and do not matter.
+
+This check is **best-effort, not mutual exclusion**. It misses a runner that starts within
+the same 5 seconds, and a runner whose heartbeat is held up, for example by a slow SMB
+call. The protocol has no lock on the share. If two runners do operate one root, the
+atomic claim still prevents them from executing the same job, but the assumptions of
+§10.1 no longer hold. The recovery of one runner reports a job that the other is running
+as `interrupted` and moves it away, and the real result can then no longer be published.
+Separate roots, distinct `root_id` values and the optional computer binding (§3) are the
+safeguards against such configuration mistakes (D-032).
 
 ## 12. Limits
 

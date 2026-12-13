@@ -11,8 +11,10 @@ the next starts only after explicit approval. Verification levels are **planned*
 | M0 Design | approved and frozen (2026-12-06) |
 | M1 Implementation: runner, CLI, tests | done (`f350a1f`) |
 | M2 Hardware verification on Windows 98 SE | done: mandatory scope passed; optional tests not executed (VALIDATION.md §7) |
+| M3 Several runners in one share (0.2.0) | implemented and host-tested; physical validation not started |
 
 No further features or document expansion until a hardware run shows a concrete need.
+M3 answers one such need: two physical machines on one share (D-032).
 
 ## M1: Implementation
 
@@ -101,3 +103,48 @@ they are run (VALIDATION.md §3.1).
 - Every result is recorded as observed, failures included, in `docs/VALIDATION.md`.
 - Each deviation leads to a fix or a documented limitation.
 - Windows 95 and the 486 stay **unverified** until they are tested on real hardware.
+
+## M3: Several runners in one share (version 0.2.0)
+
+Approved 2026-12-13 (D-032 to D-034). Each runner gets its own operational root: the
+share-level root, or a nested root in a subdirectory of the same share. The job, result
+and heartbeat formats stay at protocol 1.0.
+
+**Deliverables:**
+- protocol, design, security and setup documents, and decisions D-032 to D-034;
+- the runner's optional `root_dir`, a portable root-name and marker validation, and the
+  optional computer binding;
+- CLI targets (`[target-<name>]`, `--target`, no default), nested-root opening beneath
+  the verified mount, a store namespaced by `root_id`, and target-aware `status` and JSON;
+- `--target` in `hwtests/m2.py`;
+- shared vectors for root names, computer names and markers.
+
+**Host acceptance (temporary trees only):**
+- `make test` and `make sanitize` pass, and `make inspect` passes on the 0.2.0 build;
+- the single-root configuration behaves as in 0.1.0;
+- concurrent simulated runners on several roots: routing, recovery and cleanup stay
+  inside each root, and sibling roots are untouched;
+- refusals: a missing or wrong target, duplicate identifiers, case-insensitive
+  duplicate directories, invalid names, traversal, links, a marker for another
+  directory, a computer mismatch, and an old configuration against a new layout;
+- store migration and target renaming keep collected results reachable;
+- negative controls show that each critical isolation test fails when its safeguard is
+  removed.
+
+**Physical validation (planned, each step needs separate approval):**
+
+| # | Test | Settles |
+|---|---|---|
+| P1 | The existing 0.1.0 runner on the share-level root, unchanged, addressed as a target | backward compatibility |
+| P2 | `dir /a` and `type` of the nested marker from the second machine | the nested path through the 9x redirector |
+| P3 | Both runners alive at the same time; `status` for each target | independent heartbeats |
+| P4 | Concurrent jobs on both targets; each result's `runner_instance` matches its target | routing and isolation |
+| P5 | Refusals on hardware: wrong `root_id`, wrong `root_dir`, 0.1.0 executable with the new configuration | fail-closed configuration |
+| P6 | Computer binding: matching name accepted, other name refused | `GetComputerNameA` on 9x |
+| P7 | A second runner on the same nested root exits with status 3 (best-effort) | the startup check, per root |
+| P8 | Runner killed during a job on one root, then restarted: only that root recovers | recovery scope |
+| P9 | GVFS: every CLI operation in a nested root | descriptor-relative access through GVFS |
+
+**Acceptance criteria:** the host acceptance above, then P1–P9 recorded as observed in
+VALIDATION.md. Until then, several runners in one share are **not verified on hardware**.
+

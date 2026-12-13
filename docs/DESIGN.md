@@ -1,6 +1,8 @@
 # W9xRunner design
 
-Status: **design frozen (approved 2026-12-06), not yet implemented.** The
+Status: design frozen 2026-12-06 (D-024), implemented (M1) and verified on Windows 98 SE
+for normal operation (M2). Several runners in one share (M3, D-032 to D-034) are
+implemented and host-tested, **not verified on hardware**. The
 normative protocol is [PROTOCOL.md](PROTOCOL.md), the rationale for each decision is in
 [DECISIONS.md](DECISIONS.md), and the provisioning steps are in [SETUP.md](SETUP.md).
 
@@ -41,9 +43,9 @@ OpenWatcom runtime startup (D-025).
 | File | Contents | Portable C89, host-tested |
 |---|---|---|
 | `ini.c` | The INI subset: parsing and writing (PROTOCOL §5) | yes |
-| `names.c` | Validation of job IDs, file names and patterns; wildcard matching | yes |
+| `names.c` | Validation of job IDs, file names, patterns, root directory names and computer names; wildcard matching | yes |
 | `crc32.c` | CRC-32 | yes |
-| `job.c` | Validation of `job.ini`, command-line building, formatting of `result.ini` and `runner.ini` | yes |
+| `job.c` | Validation of `job.ini` and of the root marker, command-line building, formatting of `result.ini` and `runner.ini` | yes |
 | `fs.c` | Path joining with a `MAX_PATH` check, copying with CRC, moves, bounded deletion of local work directories | Win32 |
 | `proc.c` | PE check, `CreateProcessA` with redirection, wait and terminate, timing (QPC or tick) | Win32 |
 | `main.c` | Configuration, lock file, log, heartbeat, main loop, claim, publication, recovery | Win32 |
@@ -82,11 +84,16 @@ The runner is started by hand as `W9XRUN.EXE [local_root]`. `local_root` default
 | Key | Default | Notes |
 |---|---|---|
 | `share_root` | required | A drive root (`W:\`) or a UNC share root (`\\fileserver\W9XRUNNER` or `\\192.0.2.10\W9XRUNNER`) |
-| `root_id` | required | Must match the marker |
+| `root_dir` | empty | The root directory name of a nested root (PROTOCOL §2.2), e.g. `PC2`. Empty or absent: the share-level root, as in 0.1.0 |
+| `root_id` | required | Must match the marker of the operational root |
 | `poll_ms` | 2000 | 1000–60000 |
 | `work_keep` | 10 | The number of local work directories kept (0–100) |
 | `min_free_kb` | 4096 | Local free space kept in reserve beyond the job's size |
-| `forbid` | empty | A `;`-separated list of path prefixes (drives or UNC) that the runner refuses as `share_root` and never opens |
+| `forbid` | empty | A `;`-separated list of path prefixes (drives or UNC) that the runner refuses as `share_root`, as the operational root `share_root\root_dir` or as the local root, and never opens |
+
+The operational root is `share_root` itself, or `share_root\root_dir`. Every share path
+the runner uses is built from it. A computer binding is configured in the marker, not
+here (PROTOCOL §3, D-033).
 
 The heartbeat interval (2000 ms) and the wait slice (250 ms) are constants.
 
@@ -102,14 +109,36 @@ then `config.local.ini` next to the `w9xrun` script, then
 | `root_id` | The expected `root_id` |
 | `mount_check` | `cifs` (default): the root must be a mount point of type `cifs` or `smb3`. `gvfs`: the root must be an `smb-share:` directory directly inside the current user's GVFS FUSE mount (`/run/user/<uid>/gvfs`, type `fuse.gvfsd-fuse`). `none` is for tests on temporary directories only |
 | `mount_source` | Optional. A `;`-separated list of accepted sources, compared case-insensitively, e.g. `//fileserver/W9XRUNNER;//192.0.2.10/W9XRUNNER`. With `cifs` it is compared with the mount source; with `gvfs`, with `//<server>/<share>` taken from the directory name |
-| `store` | The local result store. Default: `~/.local/state/w9xrunner/results` |
+| `store` | The local result store. Default: `~/.local/state/w9xrunner/results`. It must not lie inside the share |
+
+**Targets** (D-032). Without any `[target-<name>]` section, `root_id` addresses the
+share-level root exactly as in 0.1.0. With one or more such sections, each names an
+operational root, and every command must select one with `--target <name>` or
+`W9XRUN_TARGET`. There is no default target, and a `root_id` in `[cli]` or on the command
+line is refused. `<name>` has 1–25 characters from `a–z 0–9 _ -`.
+
+| Key in `[target-<name>]` | Meaning |
+|---|---|
+| `root_id` | Required. The expected `root_id` of that root |
+| `root_dir` | The root directory name of a nested root. Absent: the share-level root |
+
+No other key is accepted in a target section. Two targets may not share a `root_id` or a
+`root_dir` (case-insensitive), and at most one may omit `root_dir`. The share settings
+(`root`, `mount_check`, `mount_source`, `store`) stay in `[cli]` and apply to every
+target.
+
+**Result store layout** (D-034). The share-level root uses `<store>/<job_id>/`, as in
+0.1.0. A nested root uses `<store>/roots/<root_id>/<job_id>/`. The target name plays no
+part in the path, so renaming a target keeps its collected results.
 
 ## 4. Execution model
 
 The runner is a single thread running one loop:
 
 ```
-start: lock, config, check marker, check for a second runner, recover
+start: lock, config, computer name, check root (marker, subdirectories; for a nested
+       root also its directory name in the share's top level), check for a second
+       runner on this root, recover
 loop:  every poll_ms: check marker, list jobs/, claim the oldest -> validate -> deploy
        -> execute -> collect -> publish (with retries) -> prune old work dirs
        heartbeat published every 2000 ms, independently of poll and wait intervals
@@ -302,7 +331,9 @@ This replaces the earlier estimate of 4 600–6 600 lines. The simplifications a
 The following are excluded until a decision says otherwise:
 - a TCP or Winsock agent, an HTTP service or any other network protocol;
 - a GUI, a database, an installer or automatic startup;
-- a scheduler for several machines, or containers;
+- a scheduler for several machines, or containers. Several machines are supported only
+  as explicitly addressed, independent roots in one share (D-032), with no load
+  balancing and no job routing by the system;
 - runtime dependencies, or any dependency on SplitWeb;
 - automatic system administration;
 - per-job heartbeat settings;
@@ -310,5 +341,4 @@ The following are excluded until a decision says otherwise:
 - 16-bit executables.
 
 Possible later extensions: StartUp-folder instructions (after hardware verification), screenshot
-collection, GUI testing, other operating systems, a serial transport, several machines,
-a hardware reset.
+collection, GUI testing, other operating systems, a serial transport, a hardware reset.

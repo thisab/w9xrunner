@@ -7,8 +7,10 @@ Repository: https://github.com/thisab/w9xrunner
 
 > **Status: verified on hardware (M2 complete).** Normal operation is verified on
 > Windows 98 SE on a Pentium III (docs/VALIDATION.md). Windows 95, 486-class machines
-> and the infrastructure-failure paths are **not** verified. A feature is marked
-> "verified on hardware" only once that is actually true.
+> and the infrastructure-failure paths are **not** verified. Several runners in one
+> share (M3, version 0.2.0) are implemented and host-tested, **not verified on
+> hardware**. A feature is marked "verified on hardware" only once that is actually
+> true.
 
 ## Motivation
 
@@ -47,6 +49,9 @@ w9xrun (Python CLI) --SMB-->   dedicated share   <--SMB--  W9XRUN.EXE (Win32 run
   is reported as `interrupted` and is never rerun automatically.
 - Liveness is detected through a heartbeat protected by a CRC. The clocks of the two
   machines do not need to agree.
+- Several test machines can share one share. Each runner gets its own operational root
+  in a subdirectory, with its own marker, queue and heartbeat. The CLI selects one with
+  `--target` (PROTOCOL §2.2, USAGE §2).
 
 Documentation:
 - [DESIGN](docs/DESIGN.md): architecture and behaviour;
@@ -88,7 +93,8 @@ A successful build is not a compatibility claim. Only runs on real hardware are.
 Copy `config.example.ini` to `config.local.ini`. Git ignores that file, so the real host
 names, addresses, paths and forbidden locations stay out of the repository. The `[cli]`
 section configures the Linux CLI. The `[runner]` section is copied to
-`C:\W9XRUNNER\config.ini` on the test machine.
+`C:\W9XRUNNER\config.ini` on the test machine. With several test machines, each root gets
+a `[target-<name>]` section, and each machine its own `config.ini` (USAGE §2, §4).
 
 ## Usage
 
@@ -100,6 +106,7 @@ w9xrun submit PROG.EXE -- arg                     # prints the job ID
 w9xrun wait 20261206-031522-7f3a9c1e --timeout 600
 w9xrun status                                     # marker, heartbeat, pending, running and finished jobs
 w9xrun cleanup                                    # dry run; --apply deletes collected results only
+w9xrun --target pc2 run PROG.EXE                  # several roots: the target is always explicit
 ```
 
 Exit status:
@@ -127,6 +134,7 @@ output.
 | Win32 runner | yes | yes (host tests of the C core and diagnostics; static inspection) | Windows 98 SE |
 | Windows 98 SE / Pentium III | yes | yes | normal operation (M2); failure paths not verified |
 | Windows 95, 486 | yes | same runner build | – (not verified) |
+| Several runners in one share (M3, 0.2.0) | yes | yes (host tests) | – (not verified) |
 
 ## Security warning
 
@@ -139,7 +147,11 @@ expose W9xRunner to the Internet. See [SECURITY.md](docs/SECURITY.md).
 
 ## Known limitations
 
-- One runner per share, and one job at a time.
+- One runner per operational root, and one job at a time. A share may hold several
+  roots. The check for a second runner on the same root is best-effort, not mutual
+  exclusion.
+- Roots in one share are isolated from configuration mistakes, not from submitted
+  programs, which can reach every root of the share.
 - Win32 executables only.
 - File names are limited to the characters `A–Z a–z 0–9 _ - .`, and job directories are
   flat.

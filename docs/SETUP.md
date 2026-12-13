@@ -59,6 +59,31 @@ Check that the directory holds exactly `.w9xrunner-root`, `jobs`, `running` and
 and not another one: use `findmnt "$ROOT"` for a CIFS mount, or check the `server=` and
 `share=` parts of the GVFS directory name.
 
+### 2.1 A nested root for another machine (PROTOCOL §2.2, D-032)
+
+Each additional runner gets its own root in a subdirectory of the same share. Nothing
+in an existing root changes. Pick a root directory name: 1–8 characters from
+`A–Z a–z 0–9 _ -`, starting with a letter or a digit, not `jobs`, `running` or `results`
+(uppercase, such as `PC2`, is recommended). Generate a **new** `root_id`, and never
+reuse another root's. Then, inside the dedicated share only:
+
+```sh
+ROOT=/mnt/smb/w9xrunner                      # the share's directory, as in section 2
+DIR=PC2                                      # the root directory name
+python3 -c 'import uuid; print(uuid.uuid4())'    # a new root_id for this root
+mkdir "$ROOT/$DIR" "$ROOT/$DIR/jobs" "$ROOT/$DIR/running" "$ROOT/$DIR/results"
+printf '; W9xRunner root marker. Created by hand. Do not delete.\r\n[w9xrunner-root]\r\nformat=1\r\nroot_id=%s\r\nroot_dir=%s\r\n' \
+    '<new root_id>' "$DIR" > "$ROOT/$DIR/.w9xrunner-root"
+```
+
+To bind the root to one machine (D-033), add `computer=<name>` as a further line of the
+marker. Use the name shown on the 9x machine under Control Panel → Network →
+Identification. This guards against a configuration copied to the wrong machine. It is
+not an access control.
+
+Check that `$ROOT/$DIR` holds exactly `.w9xrunner-root`, `jobs`, `running` and `results`,
+and that no other entry of `$ROOT` has the same name in another case.
+
 ## 3. Windows test machine
 
 1. Map the share to a drive (`net use W: \\fileserver\W9XRUNNER`, or with the server's
@@ -69,7 +94,9 @@ and not another one: use `findmnt "$ROOT"` for a CIFS mount, or check the `serve
    name is to be verified during hardware verification** (PROTOCOL §3).
 3. Create `C:\W9XRUNNER`, then copy `W9XRUN.EXE` and a `config.ini` into it.
    `config.ini` holds the `[runner]` section of `config.example.ini`, with `share_root`,
-   `root_id` and `forbid` filled in.
+   `root_id` and `forbid` filled in. For a nested root, also set `root_dir`, and set
+   `root_id` to that root's own value. Each machine gets its own `config.ini`. Never copy
+   one machine's file to another.
 4. Start the runner by hand from a command prompt: `C:\W9XRUNNER\W9XRUN.EXE`. There is
    no installer and no automatic startup. Instructions for the StartUp folder may be
    added after hardware verification.
@@ -83,3 +110,5 @@ and not another one: use `findmnt "$ROOT"` for a CIFS mount, or check the `serve
    `[cli]` section: `root`, `root_id`, `mount_check` (`gvfs` or `cifs`), and
    `mount_source` with the host name and/or IP form actually used to mount the share.
 3. Run `w9xrun status`. It should report the marker as valid and the runner as alive.
+4. With several roots, move `root_id` from `[cli]` into one `[target-<name>]` section per
+   root (USAGE §2), then check each with `w9xrun --target <name> status`.

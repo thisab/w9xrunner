@@ -534,3 +534,116 @@ commit-pinned URLs.
 **Rationale.** Upstream publishes daily builds under moving tags. A byte-identical
 match with a dated release ties the toolchain to a commit at low cost. Naming the level
 explicitly keeps strong evidence apart from a reproduced build.
+
+## D-032 · 2026-12-13 · Several runners in one share through nested roots · approved
+
+**Context.** Two physical Windows 98 machines need to run W9xRunner at the same time,
+and both reach the same existing SMB share. Both runners would use the share's own
+directory as their root. The second runner sees the first one's heartbeat advance and
+exits (PROTOCOL §11). That is the correct outcome, because PROTOCOL 1.0 relies on one
+runner per root. Recovery publishes everything in `running/` as `interrupted`, so a
+second runner on the same root would report the first runner's job in progress as
+interrupted and move it away (D-007). This is the concrete need that D-024 requires
+before the frozen design is extended.
+
+**Decision.**
+- A share may hold several **roots**. Each is a complete protocol 1.0 root: marker,
+  `root_id`, `runner.ini`, `jobs/`, `running/` and `results/`. A root is either the
+  share's own directory (the **share-level root**) or a direct subdirectory of it (a
+  **nested root**, PROTOCOL §2.2). One runner serves each root.
+- The root directory name has 1–8 characters from `A–Z a–z 0–9 _ -`, starts with a
+  letter or a digit, and is not a reserved device name or `jobs`, `running` or `results`.
+- The marker of a nested root carries `root_dir=<name>`, and the marker of the
+  share-level root carries none. Both components check this, so a marker copied into
+  another directory, or between the two kinds of root, is refused. Every root has its
+  own `root_id`.
+- The runner gains an optional `root_dir` key. Without it, it behaves exactly as 0.1.0.
+  `forbid` is checked against the share, the operational root and the local root.
+- The CLI gains `[target-<name>]` sections, each holding a `root_id` and an optional
+  `root_dir`. Without them, it behaves exactly as 0.1.0. With them, every command needs
+  `--target` (or `W9XRUN_TARGET`): there is no default target. A `root_id` in `[cli]` or
+  on the command line is then refused. Targets may not share a `root_id` or a
+  `root_dir` (case-insensitive), and at most one may address the share-level root.
+- The CLI keeps the mount and `realpath` checks on the share. It then opens the
+  nested root through the share's directory descriptor, after finding exactly one entry
+  with that name (case-insensitive) at the share's top level. The entry must be spelled
+  exactly as configured, must be a directory and not a link, and must be on the same
+  filesystem as the share.
+- The runner lists the share's top level, by name only, when it first validates the
+  root, and again after any failed validation. It refuses the root unless exactly one
+  entry has the root directory name.
+- The job, result and heartbeat formats stay at protocol 1.0. The software version
+  becomes 0.2.0. The milestone is M3 (ROADMAP).
+- **Exclusivity is not extended.** The startup heartbeat check (PROTOCOL §11) stays
+  best-effort, and two machines configured with the same root are not reliably detected.
+  The safeguards against that mistake are distinct roots, distinct `root_id` values and
+  the optional computer binding (D-033). The protocol has no lock on the share, and none
+  is added.
+- **Operational isolation, not security isolation.** Roots are kept apart from each
+  other's runner and CLI mistakes. A submitted program can still reach every root of the
+  share, through the same drive letter or UNC path (SECURITY §1, §3.4).
+
+**Alternatives.**
+- One shared root with a `runner=` key in `job.ini`. A 0.1.0 runner ignores unknown
+  keys and would execute jobs meant for another machine, so this needs protocol 2.0. It
+  also needs ownership rules for recovery and wider changes to cleanup and status.
+- Queues per runner inside one root (`jobs/<runner>/`, `runner-<name>.ini`). This means
+  nested job directories, wider enumeration, and one `root_id` for every runner.
+- A shared pool that any runner claims from. It has no explicit target, and recovery
+  takes over other runners' jobs.
+- Mapping a drive letter on 9x straight to the subdirectory, with the runner unchanged.
+  The 9x redirector maps share roots, and GVFS exposes whole shares, so the CLI would
+  need changing anyway.
+- One share per runner, or a lock on the share. Both were excluded by the requirements:
+  no new shares or infrastructure, and no distributed-locking redesign.
+
+**Rationale.** Every root keeps the single-runner premise that at-most-once execution and
+journal-free recovery rely on (D-007), so the protocol's reasoning is unchanged. The
+change is confined to how a root is located and verified. A 0.1.0 runner cannot be
+configured with a nested root: `share_root` accepts no subdirectory. Given a new
+`config.ini`, it ignores `root_dir` and then refuses the share-level marker because the
+`root_id` differs. That is why every root needs its own `root_id`.
+
+## D-033 · 2026-12-13 · Optional computer binding in the marker · approved
+
+**Decision.** A marker may carry `computer=<name>`: 1–15 characters from `A–Z a–z 0–9`
+and ``! @ # $ % ^ & ( ) - _ ' { } . ~``. The runner reads its computer name once at
+startup with `GetComputerNameA` (KERNEL32, Windows 95 and later). It refuses the root if
+the marker names a different computer, compared ASCII case-insensitively, or if the name
+cannot be read. Markers without the key are not bound. The CLI checks only the syntax,
+and shows the value in `status`. The heartbeat and result formats are not extended to
+advertise the computer name.
+
+**Alternatives.** No binding, which leaves a configuration copied to the wrong machine
+undetected. Advertising the name in `runner.ini` and `result.ini`, which changes formats
+that are to stay at 1.0. Binding to a volume serial number or a MAC address, which is
+harder to read on 9x and harder for the operator to look up.
+
+**Rationale.** The binding is the only check that ties a root to a physical machine. It
+guards against misconfiguration only. A computer name is not unique, not protected, and
+any user of the machine can change it. It is not authentication and not a machine
+identity. Whether `GetComputerNameA` returns the configured name on Windows 95/98 is to
+be verified on the hardware.
+
+## D-034 · 2026-12-13 · Local result store namespaced by `root_id` · proposed
+
+**Decision.**
+- The share-level root keeps the flat 0.1.0 store layout, `<store>/<job_id>/`, whether it
+  is addressed with the single-root configuration or as a target.
+- A nested root's results go to `<store>/roots/<root_id>/<job_id>/`.
+- The target alias plays no part in the store path.
+- The CLI refuses a store directory that lies inside the share.
+
+**Alternatives.**
+- `<store>/<target>/`. Renaming a target would hide collected results, and `cleanup`
+  would then keep them on the share as "not collected".
+- Namespacing the share-level root as well. That would hide the results collected by
+  0.1.0, or need a second lookup location in `wait`, `status` and `cleanup`.
+- A `store=` key per target. It would allow two targets to share one store by mistake.
+
+**Rationale.** `root_id` is fixed when a root is provisioned and is unique among the
+configured targets. Directories in one store are therefore disjoint by construction.
+`roots` is not a valid job identifier, so the nested namespaces cannot collide with the
+flat entries of the share-level root, and the flat-layout code never touches them.
+Renaming a target alias keeps its results reachable. Reprovisioning a root with a new
+`root_id` starts a new namespace, and the old local results stay where they are.

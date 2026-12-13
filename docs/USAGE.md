@@ -9,6 +9,7 @@ Most mandatory tests ran on an earlier, unrecorded runner build, and only H04-MA
 H10 ran on the validated build.
 
 **Not verified on hardware:**
+- several runners in one share (M3, version 0.2.0): implemented and host-tested only;
 - Windows 95, 486-class and FPU-less machines;
 - the Microsoft C runtime's argument parsing;
 - behaviour after a network loss, after the runner is killed during a job, or with a
@@ -59,8 +60,57 @@ can be overridden with options or environment variables:
 | `mount_check` | `--mount-check` | `W9XRUN_MOUNT_CHECK` | `cifs` |
 | `mount_source` | `--mount-source` | `W9XRUN_MOUNT_SOURCE` | any source |
 | `store` | `--store` | `W9XRUN_STORE` | `~/.local/state/w9xrunner/results` |
+| target | `--target` | `W9XRUN_TARGET` | none: required once targets are configured |
 
-Global options (`--config`, `--root`, …, `--json`) go **before** the command.
+Global options (`--config`, `--root`, …, `--target`, `--json`) go **before** the command.
+
+### Several runners in one share: targets
+
+When several machines share one share, each runner has its own root (SETUP §2.1,
+PROTOCOL §2.2). The CLI then names each root in a target section, and every command
+selects one:
+
+```ini
+[cli]
+root=/run/user/1000/gvfs/smb-share:server=fileserver,share=w9xrunner
+mount_check=gvfs
+mount_source=//fileserver/W9XRUNNER
+; no root_id here once targets exist
+
+[target-pc1]
+; the share-level root: no root_dir
+root_id=<root_id of the share-level marker>
+
+[target-pc2]
+root_dir=PC2
+root_id=<root_id of PC2/.w9xrunner-root>
+```
+
+```sh
+w9xrun --target pc2 run PROG.EXE -- -q
+w9xrun --target pc1 status
+W9XRUN_TARGET=pc2 w9xrun wait 20261213-101500-0a1b2c3d
+```
+
+Rules:
+- Without target sections, nothing changes: `root_id` in `[cli]` addresses the
+  share-level root, and `--target` is refused.
+- With target sections, `--target` (or `W9XRUN_TARGET`) is required for every command.
+  There is no default target, and `root_id` in `[cli]`, `--root-id` and
+  `W9XRUN_ROOT_ID` are refused.
+- A target section holds `root_id`, plus `root_dir` for a nested root, and nothing else.
+- Two targets may not share a `root_id` or a `root_dir` (case-insensitive), and at most
+  one target may omit `root_dir`.
+- Target names have 1–25 characters from `a–z 0–9 _ -`. They are local labels only:
+  renaming one changes nothing on the share and keeps its collected results.
+- The CLI refuses a nested root unless:
+  - it is spelled exactly as configured and appears once in the share's top level,
+    compared case-insensitively;
+  - it is a real directory on the share's own filesystem;
+  - its marker carries the same `root_dir` and `root_id`.
+- `status` shows the target, the operational root and any computer binding in the
+  marker. In target mode, the summary line of `run` and `wait` starts with the target
+  name, and the JSON output of every command carries `target` and `root_id`.
 
 ### Commands
 
@@ -110,7 +160,12 @@ In JSON mode the remote output is not printed. Read it from the paths given.
 
 ### Local result store
 
-`<store>/<job_id>/` holds:
+The share-level root's results go to `<store>/<job_id>/`, as in 0.1.0, with or without
+targets. So results collected by 0.1.0 stay visible to `wait`, `status` and `cleanup`. A
+nested root's results go to `<store>/roots/<root_id>/<job_id>/` (D-034). The path does not
+depend on the target name. A store inside the share is refused.
+
+Each `<job_id>/` directory holds:
 - `result.ini`, `stdout.txt` and `stderr.txt`;
 - `files/`, holding the collected files;
 - `job/`, holding the returned inputs;
@@ -131,6 +186,11 @@ C:\W9XRUNNER\runner.log   log (truncated at start when over 256 KiB)
 C:\W9XRUNNER\work\<id>\   local copy of each job: run\ (working dir), stdout.txt, stderr.txt
 ```
 
+For a nested root, `config.ini` also sets `root_dir` (for example `root_dir=PC2`), and
+`root_id` is that root's own value. The runner then works in `share_root\root_dir`. A
+0.1.0 runner ignores `root_dir`. Given such a file, it looks for the marker in the share's
+top level and refuses it, because the `root_id` differs.
+
 `W9XRUN.EXE [local_root]` starts the runner (default local root `C:\W9XRUNNER`; it must
 be an existing `X:\NAME` directory). `W9XRUN.EXE -v` prints the version and the OpenWatcom
 runtime notice. Stop it with Ctrl+C or Ctrl+Break. It writes a final `stopping`
@@ -139,10 +199,14 @@ heartbeat and exits after the current job.
 At startup the runner:
 1. takes the lock file;
 2. reads `config.ini`;
-3. waits until the share root is usable: marker, `root_id` and subdirectories;
-4. exits with status 3 if `runner.ini` shows another live runner on the same root;
-5. publishes every leftover job in `running/`, and every result without `result.ini`,
-   as `interrupted`.
+3. reads the computer name (`GetComputerNameA`) for an optional binding in the marker;
+4. waits until the operational root is usable: marker (`root_id`, `root_dir`,
+   `computer`), subdirectories and, for a nested root, exactly one entry with its name in
+   the share's top level;
+5. exits with status 3 if `runner.ini` shows another live runner on the same root. This
+   check is best-effort (PROTOCOL §11). Runners of other roots are not seen;
+6. publishes every leftover job in its own root's `running/`, and every result without
+   `result.ini`, as `interrupted`.
 
 It then polls `jobs/` every `poll_ms`.
 
@@ -158,16 +222,21 @@ On Linux:
 make test runner inspect WATCOM=/path/to/openwatcom
 mkdir -p build/deploy
 cp build/ow/W9XRUN.EXE build/deploy/
-python3 - > build/deploy/config.ini <<'EOF'
-import sys
+SECTION=runner python3 - > build/deploy/config.ini <<'EOF'
+import os, sys
 sys.path.insert(0, "cli")
 import proto
 with open("config.local.ini", "rb") as f:
     s = proto.parse_ini(f.read())
-sys.stdout.buffer.write(proto.format_ini("runner", list(s["runner"].items())))
+sys.stdout.buffer.write(proto.format_ini("runner", list(s[os.environ["SECTION"]].items())))
 EOF
-cat build/deploy/config.ini        # check share_root, root_id, forbid
+cat build/deploy/config.ini        # check share_root, root_dir, root_id, forbid
 ```
+
+With several machines, keep one runner section per machine in `config.local.ini`, for
+example `[runner]` for the existing machine and `[runner-pc2]` for the second. Generate
+each machine's file with `SECTION=runner-pc2`, into a separate directory. The runner
+reads only a section named `[runner]`, and the snippet always writes that name.
 
 Copy the two files from `build/deploy/` to the test machine by any channel the
 operator trusts. Do not leave them in the share root.

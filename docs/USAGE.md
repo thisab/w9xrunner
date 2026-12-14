@@ -9,7 +9,8 @@ Most mandatory tests ran on an earlier, unrecorded runner build, and only H04-MA
 H10 ran on the validated build.
 
 **Not verified on hardware:**
-- several runners in one share (M3, version 0.2.0): implemented and host-tested only;
+- several runners in one share (M3, version 0.2.0): host-tested. On hardware, only a
+  status check of a 0.2.0 runner in a nested root so far (VALIDATION.md §9);
 - Windows 95, 486-class and FPU-less machines;
 - the Microsoft C runtime's argument parsing;
 - behaviour after a network loss, after the runner is killed during a job, or with a

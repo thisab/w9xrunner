@@ -445,3 +445,53 @@ safeguard and shows that the failure then happens or is detected:
 Not covered on the host: the Win32 code of `main.c`, meaning the nested path and
 top-level listing through the 9x redirector, and `GetComputerNameA` on Windows 95/98.
 These need P2, P5 and P6.
+
+## 9. M3 hardware, Stage A: status only (2026-12-13/14, UTC)
+
+**Level: verified on hardware, status operations only.** No job was submitted. No marker
+or root was modified. Every observation comes from `w9xrun status` (JSON and text),
+with a CLI configuration holding two targets: `pc1` (share-level root) and `pc2` (nested
+root `PC2`). The single-root `config.local.ini` was left unchanged. Driver records are
+kept locally in `build/m3/` (ignored).
+
+Setup, as reported by the operator:
+- the nested root `PC2` was provisioned by hand in the existing share (SETUP §2.1). The
+  share-level root and its marker were left in place;
+- runner 0.2.0 (the `build/ow-0.2.0/` build) runs on a second Windows 98 machine,
+  configured for `root_dir=PC2`;
+- the existing 0.1.0 runner of the share-level root is stopped.
+
+**First attempt (2026-12-13 23:50 UTC), not passed:**
+- the CLI did not find `PC2` in the share's top level ("missing");
+- the share-level heartbeat was stale: instance `13f0ca51`, version 0.1.0, seq 103853,
+  unchanged over 3.5 minutes;
+- the share-level root was valid, with the same `root_id`, no `root_dir` and no
+  computer. The legacy `status` and `--target pc1 status` reached the same instance;
+- target selection refusals passed.
+
+The operator then corrected the provisioning. The 0.1.0 runner stayed stopped.
+
+**pc2 (2026-12-14 00:08 UTC):**
+
+| Check | Result | Observed |
+|---|---|---|
+| Explicit target selection | pass | no target, unknown target `pc3`, and `--root-id` with targets: status 105, refused before the share is opened. `W9XRUN_TARGET=pc2` selects pc2 |
+| Nested root identity (P2, CLI side) | pass | root valid; `root_id` of the PC2 marker; `root_dir` `PC2`; operational root `<share>/PC2`; no computer binding |
+| Runner version | pass | 0.2.0 in every sample |
+| Advancing heartbeat | pass | alive in 4 consecutive samples, instance `d9903a7a`, seq 50, 51, 52, 53 (54 in the text status), state idle, no entries |
+| Store namespace | pass | `<store>/roots/<root_id of PC2>` reported. Not yet created; it is created by the first collection |
+| Text status | pass | `target: pc2, root: <share>/PC2 (valid)`, `runner: alive (instance d9903a7a, …)` |
+
+A 0.2.0 runner kept a heartbeat in a nested root through the Windows 98 redirector. Its
+marker was accepted by the CLI through GVFS. The runner's own top-level listing and
+marker check are verified indirectly: the runner could not heartbeat in `PC2` without
+passing them.
+
+**Pending:**
+- P1, the existing 0.1.0 runner alive and addressed as `pc1`;
+- P3, both runners alive at the same time with independent heartbeats. This
+  simultaneous-runner validation is pending until the share-level runner runs again;
+- the byte identity of the share-level marker. The CLI shows only that the marker is
+  valid, with the same `root_id` and no `root_dir` or `computer` key. The operator's
+  checksum comparison has not been reported;
+- Stages B and C (P4–P9).

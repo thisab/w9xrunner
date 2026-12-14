@@ -11,7 +11,7 @@ the next starts only after explicit approval. Verification levels are **planned*
 | M0 Design | approved and frozen (2026-12-06) |
 | M1 Implementation: runner, CLI, tests | done (`f350a1f`) |
 | M2 Hardware verification on Windows 98 SE | done: mandatory scope passed; optional tests not executed (VALIDATION.md §7) |
-| M3 Several runners in one share (0.2.0) | implemented and host-tested; physical validation not started |
+| M3 Several runners in one share (0.2.0) | implemented and host-tested; Stage A partly verified on hardware (pc2 status only; simultaneous runners pending) |
 
 No further features or document expansion until a hardware run shows a concrete need.
 M3 answers one such need: two physical machines on one share (D-032).
